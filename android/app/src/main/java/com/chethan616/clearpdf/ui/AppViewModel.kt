@@ -3027,8 +3027,13 @@ class AppViewModel(app: Application, private val saved: SavedStateHandle) : Andr
     var slideTyping by mutableStateOf(false)
     var slideDraft by mutableStateOf("")
 
+    /** The page view as it was before editing showed one slide at a time. */
+    private var viewBeforeSlides: com.chethan616.clearpdf.ui.viewer.PageMode? = null
+
     fun startSlideEdit(doc: OpenDocument) {
         doc.info.readOnlyReason?.let { tell(it); return }
+        if (slideEditing == null) viewBeforeSlides = doc.viewer.mode
+        doc.viewer.mode = com.chethan616.clearpdf.ui.viewer.PageMode.SinglePage
         slideEditing = doc
         slidePicked = null
         slideTyping = false
@@ -3044,6 +3049,7 @@ class AppViewModel(app: Application, private val saved: SavedStateHandle) : Andr
             commitSlideText(doc)
             slideEditing = null
             slidePicked = null
+            viewBeforeSlides?.let { doc.viewer.mode = it }
             save(doc, quiet = true)
         }
     }
@@ -3076,6 +3082,53 @@ class AppViewModel(app: Application, private val saved: SavedStateHandle) : Andr
         if (slideDraft == box.text) return
         sendSlide(doc, "text.set", mapOf("slide" to slideIndex, "shape" to box.id.toLong(), "text" to slideDraft))
         reloadSlide(doc)
+    }
+
+    /** Show slide [index] (a tap on it in the side panel). */
+    fun slideShow(doc: OpenDocument, index: Int) = wordJob { eng ->
+        commitSlideText(doc)
+        slidePicked = null
+        slideIndex = index
+        doc.viewer.goToPage(index)
+        slideBoxes = eng.command { slideBoxes(doc.id, index.toUInt()) }
+    }
+
+    /** A picture chosen on the phone, as the engines take it: an upright JPEG or PNG, not huge. */
+    private class Picture(val file: File, val mime: String, val width: Int, val height: Int)
+
+    private suspend fun preparePicture(uri: Uri): Picture = withContext(Dispatchers.IO) {
+        val source = android.graphics.ImageDecoder.createSource(getApplication<Application>().contentResolver, uri)
+        val bitmap = android.graphics.ImageDecoder.decodeBitmap(source) { decoder, info, _ ->
+            decoder.allocator = android.graphics.ImageDecoder.ALLOCATOR_SOFTWARE
+            val largest = maxOf(info.size.width, info.size.height)
+            if (largest > 1600) decoder.setTargetSize(info.size.width * 1600 / largest, info.size.height * 1600 / largest)
+        }
+        val png = bitmap.hasAlpha()
+        val file = tempFile(if (png) "png" else "jpg")
+        file.outputStream().use { bitmap.compress(if (png) android.graphics.Bitmap.CompressFormat.PNG else android.graphics.Bitmap.CompressFormat.JPEG, 90, it) }
+        Picture(file, if (png) "image/png" else "image/jpeg", bitmap.width, bitmap.height)
+    }
+
+    /** Put the picture at [uri] on the slide in view. */
+    fun slideAddPicture(doc: OpenDocument, uri: Uri) {
+        viewModelScope.launch {
+            runCatching { preparePicture(uri) }
+                .onSuccess { slideRun(doc, "picture.add", mapOf("path" to it.file.absolutePath, "mime" to it.mime, "width" to it.width, "height" to it.height)) }
+                .onFailure { tell(it.userMessage) }
+        }
+    }
+
+    /** Put the picture at [uri] on sheet [sheet] of workbook [doc], at the cell [area] starts with. */
+    fun sheetAddPicture(doc: OpenDocument, sheet: Int, area: com.chethan616.clearpdf.core.CellSpan, uri: Uri, done: () -> Unit) {
+        val eng = engine ?: return
+        viewModelScope.launch {
+            runCatching {
+                val picture = preparePicture(uri)
+                val params = Engine.toJson(mapOf("path" to picture.file.absolutePath, "mime" to picture.mime)).toString()
+                eng.command { sheetCommand(doc.id, sheet.toUInt(), area, "insert.picture", params) }
+                refresh(doc)
+            }.onSuccess { done() }.onFailure { tell(it.userMessage) }
+        }
     }
 
     /** A tap on a slide: a box is chosen; tapped again (or empty), it is typed in. */
@@ -3114,7 +3167,7 @@ class AppViewModel(app: Application, private val saved: SavedStateHandle) : Andr
         if (out != null && out.has("shape")) {
             slidePicked = out.getLong("shape").toUInt()
             slideDraft = ""
-            slideTyping = true
+            slideTyping = command == "shape.add" && "geometry" !in params
         }
     }
 

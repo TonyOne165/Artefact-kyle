@@ -1,5 +1,7 @@
 package com.chethan616.clearpdf.ui.sheets
 
+import com.chethan616.clearpdf.ui.viewer.officeGround
+import com.chethan616.clearpdf.ui.viewer.ExcelGreen
 import androidx.compose.foundation.layout.isImeVisible
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.gestures.detectTapGestures
@@ -684,10 +686,13 @@ fun SheetViewer(vm: AppViewModel, doc: OpenDocument) {
     var query by remember { mutableStateOf("") }
     var editing by remember { mutableStateOf(false) }
     var input by remember { mutableStateOf("") }
+    var choosingFunction by remember { mutableStateOf(false) }
+    // a formula being written takes taps on other cells as references
+    val writingFormula = editing && input.startsWith("=")
     // the status bar's room whether or not it shows, so the sheet doesn't jump when it hides (#164)
     @OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
     val topPx = with(density) { WindowInsets.statusBarsIgnoringVisibility.getTop(this) + SheetRibbonHeight.toPx() } +
-        with(density) { ((if (searching) 56.dp else 0.dp) + (if (grid.selected != null) 56.dp else 0.dp)).toPx() }
+        with(density) { ((if (searching) 56.dp else 0.dp) + (if (grid.selected != null) 56.dp else 0.dp) + (if (writingFormula) 60.dp else 0.dp)).toPx() }
 
     // the chosen cell's contents, for the formula bar
     LaunchedEffect(grid.active, grid.version) {
@@ -734,12 +739,31 @@ fun SheetViewer(vm: AppViewModel, doc: OpenDocument) {
         val s = grid.active ?: grid.selected ?: return
         editing = false
         scope.launch {
-            runCatching { eng.command { sheetSetCell(doc.id, grid.current.toUInt(), s.row0, s.col0, input) } }
+            runCatching { eng.command { sheetSetCell(doc.id, grid.current.toUInt(), s.row0, s.col0, englishFormula(input)) } }
                 .onSuccess { after() }
                 .onFailure { vm.tell(it.userMessage) }
         }
     }
 
+    // kept here so it is still there when the gallery answers
+    val gallery = androidx.activity.compose.rememberLauncherForActivityResult(androidx.activity.result.contract.ActivityResultContracts.GetContent()) { uri ->
+        if (uri != null) vm.sheetAddPicture(doc, grid.current, grid.selected ?: CellSpan(0u, 0u, 0u, 0u), uri) { after() }
+    }
+    /** [f] into the chosen cell; with a range chosen, the result goes in the cell under it. */
+    fun useFunction(f: SheetFunction) {
+        val cell = grid.selected ?: return vm.tell(chooseFirst)
+        if (grid.isRange) {
+            val formula = "=${f.name}(${rangeName(cell, grid.layout, true)})"
+            scope.launch {
+                runCatching { eng.command { sheetSetCell(doc.id, grid.current.toUInt(), cell.row1 + 1u, cell.col0, formula) } }
+                    .onSuccess { after() }
+                    .onFailure { vm.tell(it.userMessage) }
+            }
+        } else {
+            input = "=${f.name}("
+            editing = true
+        }
+    }
     val actions = SheetActions(
         run = { command, params, needsCell ->
             if (needsCell && grid.selected == null) vm.tell(chooseFirst) else {
@@ -747,6 +771,8 @@ fun SheetViewer(vm: AppViewModel, doc: OpenDocument) {
                 run(command, params)
             }
         },
+        picture = { if (grid.selected == null) vm.tell(chooseFirst) else gallery.launch("image/*") },
+        functions = { if (grid.selected == null) vm.tell(chooseFirst) else choosingFunction = true },
         newSheet = {
             val count = grid.sheets.size
             editing = false
@@ -770,13 +796,19 @@ fun SheetViewer(vm: AppViewModel, doc: OpenDocument) {
         },
     )
 
+    val writingFormulaNow by androidx.compose.runtime.rememberUpdatedState(writingFormula)
     val backdrop = rememberLayerBackdrop()
     val gridFocus = androidx.compose.ui.platform.LocalFocusManager.current
     Box(Modifier.fillMaxSize()) {
         Box(Modifier.fillMaxSize().layerBackdrop(backdrop)) {
             SheetGrid(
                 grid, top = topPx,
-                onCell = { cell ->
+                onCell = onCell@{ cell ->
+                    if (writingFormulaNow && cell != null && cell != grid.selected) {
+                        input = addReference(input, rangeName(cell, grid.layout, false))
+                        feel(com.chethan616.clearpdf.ui.glass.Feel.Tick)
+                        return@onCell
+                    }
                     // a tap on the sheet takes the focus from the search field (and its cursor)
                     if (searching) gridFocus.clearFocus()
                     // a tap chooses the cell; a tap on the chosen cell opens it for typing
@@ -795,8 +827,8 @@ fun SheetViewer(vm: AppViewModel, doc: OpenDocument) {
         }
         CompositionLocalProvider(LocalBackdrop provides backdrop, LocalGlassInk provides chrome.color) {
             Column(Modifier.fillMaxWidth().align(Alignment.TopCenter)) {
-                Column(Modifier.fillMaxWidth().background(if (c.dark) Color(0xFF1F1F23) else Color(0xFFF7F7F9))) {
-                    Spacer(Modifier.windowInsetsTopHeight(WindowInsets.statusBars))
+                Column(Modifier.fillMaxWidth().background(officeGround())) {
+                    Spacer(Modifier.fillMaxWidth().windowInsetsTopHeight(WindowInsets.statusBars).background(ExcelGreen))
                     SheetRibbon(actions, doc.info.undo != null, doc.info.redo != null, searching, grid.sheets.getOrNull(grid.current)?.name.orEmpty())
                 }
                 if (searching) {
@@ -949,6 +981,10 @@ fun SheetViewer(vm: AppViewModel, doc: OpenDocument) {
                         Box(Modifier.padding(4.dp).glassBar(surface = Candy.Sky.copy(alpha = 0.22f)).padding(horizontal = 10.dp, vertical = 6.dp)) {
                             Text(rangeName(cell, grid.layout, range), style = ClearType.Label, color = LocalGlassInk.current, maxLines = 1)
                         }
+                        Box(
+                            Modifier.size(36.dp).pressable({ choosingFunction = true }),
+                            contentAlignment = Alignment.Center,
+                        ) { Text("fx", style = ClearType.BodyStrong, color = LocalGlassInk.current) }
                         if (range) {
                             // what the range holds: its numbers added up and averaged, and its filled cells counted
                             val st = stats
@@ -983,10 +1019,17 @@ fun SheetViewer(vm: AppViewModel, doc: OpenDocument) {
                         } else if (editing) {
                             val focus = remember { androidx.compose.ui.focus.FocusRequester() }
                             LaunchedEffect(Unit) { focus.requestFocus() }
-                            GlassTextField(
-                                input, { input = it }, "", Modifier.weight(1f).padding(horizontal = 6.dp), focus = focus,
+                            var field by remember { mutableStateOf(androidx.compose.ui.text.input.TextFieldValue(input, androidx.compose.ui.text.TextRange(input.length))) }
+                            if (field.text != input) field = androidx.compose.ui.text.input.TextFieldValue(input, androidx.compose.ui.text.TextRange(input.length))
+                            BasicTextField(
+                                value = field,
+                                onValueChange = { field = it; input = it.text },
+                                singleLine = true,
+                                textStyle = ClearType.Body.copy(color = LocalGlassInk.current),
+                                cursorBrush = SolidColor(Candy.Sky),
                                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
                                 keyboardActions = KeyboardActions(onDone = { commit() }),
+                                modifier = Modifier.weight(1f).padding(horizontal = 8.dp).focusRequester(focus),
                             )
                             Box(Modifier.size(40.dp).pressable({ commit() }), contentAlignment = Alignment.Center) { GlassIcon(LucideIcons.Check, stringResource(R.string.common_done), Modifier.size(20.dp), tint = Candy.Sky) }
                         } else {
@@ -998,6 +1041,7 @@ fun SheetViewer(vm: AppViewModel, doc: OpenDocument) {
                         }
                     }
                 }
+                if (writingFormula) FormulaHelper(input) { input = it }
             }
 
             Column(Modifier.fillMaxWidth().align(Alignment.BottomCenter).imePadding()) {
@@ -1033,11 +1077,16 @@ fun SheetViewer(vm: AppViewModel, doc: OpenDocument) {
                         })
                     }
                 }
-                Spacer(Modifier.windowInsetsBottomHeight(WindowInsets.navigationBars))
+                Spacer(Modifier.fillMaxWidth().windowInsetsBottomHeight(WindowInsets.navigationBars).background(officeGround()))
             }
         }
     }
 
+
+    if (choosingFunction) FunctionDialog(onDismiss = { choosingFunction = false }) { f ->
+        choosingFunction = false
+        useFunction(f)
+    }
 }
 
 /**

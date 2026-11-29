@@ -1,11 +1,7 @@
 package com.chethan616.clearpdf.ui.sheets
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -16,11 +12,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.drawBehind
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.input.KeyboardType
@@ -31,7 +23,8 @@ import com.chethan616.clearpdf.ui.glass.GlassDialog
 import com.chethan616.clearpdf.ui.glass.GlassTextField
 import com.chethan616.clearpdf.ui.theme.ClearType
 import com.chethan616.clearpdf.ui.theme.clear
-import com.chethan616.clearpdf.ui.viewer.RibbonAccent
+import com.chethan616.clearpdf.ui.viewer.ExcelGreen
+import com.chethan616.clearpdf.ui.viewer.RibbonHeader
 import com.chethan616.clearpdf.ui.viewer.RibbonChip
 import com.chethan616.clearpdf.ui.viewer.RibbonDivider
 import com.chethan616.clearpdf.ui.viewer.RibbonGroup
@@ -64,6 +57,8 @@ internal class SheetActions(
     /** Run a GridCraft command on the chosen cells; [needsCell] ones ask for a choice first. */
     val run: (command: String, params: Map<String, Any?>, needsCell: Boolean) -> Unit,
     val newSheet: () -> Unit,
+    val picture: () -> Unit,
+    val functions: () -> Unit,
     val export: (format: String) -> Unit,
     val save: () -> Unit,
     val print: () -> Unit,
@@ -88,25 +83,16 @@ internal fun SheetRibbon(actions: SheetActions, canUndo: Boolean, canRedo: Boole
     }
     fun book(command: String, params: Map<String, Any?> = emptyMap()) = actions.run(command, params, false)
 
-    Column(Modifier.fillMaxWidth().height(SheetRibbonHeight).padding(horizontal = 6.dp)) {
-        Row(Modifier.fillMaxWidth().height(46.dp), verticalAlignment = Alignment.CenterVertically) {
-            RibbonKey(LucideIcons.ChevronLeft, R.string.common_back) { actions.back() }
-            SheetTab.entries.forEach { t ->
-                Box(
-                    Modifier.weight(1f).fillMaxHeight()
-                        .clickable { tab = t; picker = null }
-                        .drawBehind {
-                            if (t == tab) drawRect(RibbonAccent, Offset(size.width * 0.15f, size.height - 3.dp.toPx()), Size(size.width * 0.7f, 3.dp.toPx()))
-                        },
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Text(stringResource(t.title), style = ClearType.Label, color = if (t == tab) RibbonAccent else c.ink, maxLines = 1)
-                }
-            }
-            RibbonKey(LucideIcons.Undo2, R.string.word_undo, enabled = canUndo) { book("edit.undo") }
-            RibbonKey(LucideIcons.Redo2, R.string.word_redo, enabled = canRedo) { book("edit.redo") }
-            RibbonKey(if (searching) LucideIcons.X else LucideIcons.Search, R.string.viewer_find_in_document, on = searching) { actions.search() }
-        }
+    Column(Modifier.fillMaxWidth().height(SheetRibbonHeight)) {
+        RibbonHeader(
+            ExcelGreen, SheetTab.entries.map { it.title }, tab.ordinal, { tab = SheetTab.entries[it]; picker = null },
+            leading = { RibbonKey(LucideIcons.ChevronLeft, R.string.common_back, tint = Color.White) { actions.back() } },
+            trailing = {
+                RibbonKey(LucideIcons.Undo2, R.string.word_undo, enabled = canUndo, tint = Color.White) { book("edit.undo") }
+                RibbonKey(LucideIcons.Redo2, R.string.word_redo, enabled = canRedo, tint = Color.White) { book("edit.redo") }
+                RibbonKey(if (searching) LucideIcons.X else LucideIcons.Search, R.string.viewer_find_in_document, tint = Color.White) { actions.search() }
+            },
+        )
         when (tab) {
             SheetTab.File -> {
                 RibbonGroup(R.string.word_group_export) {
@@ -129,6 +115,7 @@ internal fun SheetRibbon(actions: SheetActions, canUndo: Boolean, canRedo: Boole
                     RibbonKey(LucideIcons.Bold, R.string.word_bold) { cells("home.bold") }
                     RibbonKey(LucideIcons.Italic, R.string.word_italic) { cells("home.italic") }
                     RibbonKey(LucideIcons.Underline, R.string.common_tool_underline) { cells("home.underline") }
+                    RibbonKey(LucideIcons.Strikethrough, R.string.word_strikethrough) { cells("home.strikethrough") }
                     RibbonKey(LucideIcons.AArrowDown, R.string.word_font_smaller) { cells("home.decreaseFontSize") }
                     RibbonKey(LucideIcons.AArrowUp, R.string.word_font_bigger) { cells("home.increaseFontSize") }
                     RibbonDivider()
@@ -177,6 +164,12 @@ internal fun SheetRibbon(actions: SheetActions, canUndo: Boolean, canRedo: Boole
                         RibbonChip(R.string.sheet_more_decimals) { cells("home.increaseDecimal") }
                         RibbonChip(R.string.sheet_fewer_decimals) { cells("home.decreaseDecimal") }
                         RibbonChip(R.string.sheet_date) { cells("home.numberFormat", mapOf("code" to "dd/mm/yyyy")) }
+                        RibbonDivider()
+                        listOf(
+                            R.string.sheet_style_title to "Title", R.string.sheet_style_heading to "Heading 1", R.string.sheet_style_total to "Total",
+                            R.string.sheet_style_good to "Good", R.string.sheet_style_bad to "Bad", R.string.sheet_style_neutral to "Neutral",
+                            R.string.sheet_style_normal to "Normal",
+                        ).forEach { (name, style) -> RibbonChip(name) { cells("home.cellStyle", mapOf("name" to style)) } }
                     }
                 }
             }
@@ -190,9 +183,17 @@ internal fun SheetRibbon(actions: SheetActions, canUndo: Boolean, canRedo: Boole
                     RibbonChip(R.string.sheet_column_width) { ask = SheetAsk.ColumnWidth }
                     RibbonChip(R.string.sheet_row_height) { ask = SheetAsk.RowHeight }
                     RibbonChip(R.string.sheet_autofit) { cells("home.autofitColumnWidth") }
+                    RibbonDivider()
+                    RibbonChip(R.string.sheet_hide_rows) { cells("home.hideRows") }
+                    RibbonChip(R.string.sheet_show_rows) { cells("home.unhideRows") }
+                    RibbonChip(R.string.sheet_hide_columns) { cells("home.hideColumns") }
+                    RibbonChip(R.string.sheet_show_columns) { cells("home.unhideColumns") }
                 }
                 RibbonRow {
+                    RibbonChip(R.string.office_picture) { actions.picture() }
+                    RibbonDivider()
                     listOf(
+                        R.string.sheet_chart_area to "area", R.string.sheet_chart_scatter to "scatter", R.string.sheet_chart_doughnut to "doughnut",
                         R.string.sheet_chart_column to "column", R.string.sheet_chart_bar to "bar",
                         R.string.sheet_chart_line to "line", R.string.sheet_chart_pie to "pie",
                     ).forEach { (name, type) -> RibbonChip(name) { cells("insert.chart", mapOf("type" to type)) } }
@@ -204,6 +205,7 @@ internal fun SheetRibbon(actions: SheetActions, canUndo: Boolean, canRedo: Boole
             }
             SheetTab.Formulas -> {
                 RibbonGroup(R.string.sheet_group_functions) {
+                    RibbonChip(R.string.sheet_insert_function, on = true) { actions.functions() }
                     listOf(
                         R.string.sheet_sum to "SUM", R.string.sheet_average to "AVERAGE", R.string.sheet_count to "COUNT",
                         R.string.sheet_max to "MAX", R.string.sheet_min to "MIN",
@@ -215,6 +217,11 @@ internal fun SheetRibbon(actions: SheetActions, canUndo: Boolean, canRedo: Boole
                 RibbonGroup(R.string.sheet_group_sort) {
                     RibbonChip(R.string.sheet_sort_az) { cells("data.sortAscending") }
                     RibbonChip(R.string.sheet_sort_za) { cells("data.sortDescending") }
+                    RibbonDivider()
+                    RibbonChip(R.string.sheet_remove_duplicates) { cells("data.removeDuplicates") }
+                    RibbonChip(R.string.sheet_fill_down) { cells("edit.fillDown") }
+                    RibbonChip(R.string.sheet_fill_right) { cells("edit.fillRight") }
+                    RibbonChip(R.string.sheet_gridlines) { book("view.gridlines") }
                 }
                 RibbonGroup(R.string.sheet_group_freeze) {
                     RibbonChip(R.string.sheet_freeze_here) { cells("view.freezePanes") }

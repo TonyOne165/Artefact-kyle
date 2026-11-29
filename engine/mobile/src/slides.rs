@@ -6,8 +6,11 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use deckcraft_model::defaults::{layout_of_kind, new_slide};
 use deckcraft_model::resolve::{self, Ctx};
-use deckcraft_model::text::{Action, Align};
-use deckcraft_model::{ColorRef, Fill, Geom, LayoutType, Paragraph, Presentation, Rgba, Run, Shape, ShapeKind, TextBody, Xfrm};
+use deckcraft_model::style::PictureFill;
+use deckcraft_model::text::{Action, Align, Bullet};
+use deckcraft_model::{
+    Background, ColorRef, Fill, Geom, LayoutType, Line, Paragraph, Presentation, Rgba, Run, SchemeSlot, Shape, ShapeKind, TextBody, Theme, Xfrm,
+};
 use deckcraft_render::RenderOpts;
 use pdfcraft_render::PageText;
 use serde_json::{Value, json};
@@ -265,6 +268,9 @@ fn apply(pres: &mut Presentation, command: &str, params: &Value) -> Result<Value
                 Some("title") => LayoutType::Title,
                 Some("titleOnly") => LayoutType::TitleOnly,
                 Some("blank") => LayoutType::Blank,
+                Some("section") => LayoutType::SectionHeader,
+                Some("two") => LayoutType::TwoContent,
+                Some("comparison") => LayoutType::Comparison,
                 _ => LayoutType::TitleAndContent,
             };
             let current = pres.slides.get(after).map(|s| s.layout);
@@ -302,18 +308,116 @@ fn apply(pres: &mut Presentation, command: &str, params: &Value) -> Result<Value
             let id = pres.alloc_id().ok_or_else(|| refused("the presentation can't grow"))?;
             let (w, h) = (pres.slide_size.width, pres.slide_size.height);
             let mut shape = Shape {
-                name: format!("TextBox {id}"),
                 kind: ShapeKind::Shape,
-                geom: Geom::preset("rect"),
                 text: Some(TextBody { paragraphs: vec![Paragraph::default()], ..Default::default() }),
-                text_box: true,
-                xfrm: Some(Xfrm::new(w * 0.2, h * 0.4, w * 0.6, 48.0)),
+                ..Default::default()
+            };
+            match params.get("geometry").and_then(Value::as_str) {
+                Some(preset) => {
+                    shape.name = format!("Shape {id}");
+                    shape.geom = Geom::preset(preset);
+                    shape.fill = Some(Fill::solid(ColorRef::scheme(SchemeSlot::Accent1)));
+                    shape.xfrm = Some(Xfrm::new(w * 0.375, h * 0.35, w * 0.25, h * 0.3));
+                }
+                None => {
+                    shape.name = format!("TextBox {id}");
+                    shape.geom = Geom::preset("rect");
+                    shape.text_box = true;
+                    shape.xfrm = Some(Xfrm::new(w * 0.2, h * 0.4, w * 0.6, 48.0));
+                }
+            }
+            shape.id.0 = id;
+            push_shape(pres, i, shape)?;
+            Ok(json!({ "shape": id }))
+        }
+        "picture.add" => {
+            let i = slide_at(pres, index(params, "slide")?)?;
+            let path = params.get("path").and_then(Value::as_str).ok_or_else(|| refused("missing `path`"))?;
+            let mime = params.get("mime").and_then(Value::as_str).unwrap_or("image/jpeg");
+            let data = std::fs::read(path).map_err(|e| MobileError::Command(format!("{path}: {e}")))?;
+            let (pw, ph) = (number(params, "width").unwrap_or(4.0).max(1.0), number(params, "height").unwrap_or(3.0).max(1.0));
+            let ext = if mime == "image/png" { "png" } else { "jpeg" };
+            let media = pres.add_media(&format!("image.{ext}"), mime, data).ok_or_else(|| refused("the presentation can't grow"))?;
+            let id = pres.alloc_id().ok_or_else(|| refused("the presentation can't grow"))?;
+            let (w, h) = (pres.slide_size.width, pres.slide_size.height);
+            let scale = (w * 0.6 / pw).min(h * 0.6 / ph);
+            let mut shape = Shape {
+                name: format!("Picture {id}"),
+                kind: ShapeKind::Picture { fill: PictureFill { media, ..Default::default() } },
+                geom: Geom::preset("rect"),
+                xfrm: Some(Xfrm::new((w - pw * scale) / 2.0, (h - ph * scale) / 2.0, pw * scale, ph * scale)),
                 ..Default::default()
             };
             shape.id.0 = id;
-            let slide = pres.slides.get_mut(i).ok_or_else(|| refused("no slide"))?;
-            Arc::make_mut(slide).shapes.push(shape);
+            push_shape(pres, i, shape)?;
             Ok(json!({ "shape": id }))
+        }
+        "shape.style" | "shape.order" | "shape.duplicate" | "shape.rotate" => {
+            let i = slide_at(pres, index(params, "slide")?)?;
+            let id = index(params, "shape")?;
+            let new_id = if command == "shape.duplicate" { pres.alloc_id().ok_or_else(|| refused("the presentation can't grow"))? } else { 0 };
+            let placed = pres.slides.get(i).and_then(|slide| {
+                let ctx = Ctx::for_slide(pres, slide)?;
+                slide.shapes.iter().find(|s| s.id.0 == id).map(|s| resolve::xfrm(&ctx, s))
+            });
+            let slide = Arc::make_mut(pres.slides.get_mut(i).ok_or_else(|| refused("no slide"))?);
+            let at = slide.shapes.iter().position(|s| s.id.0 == id).ok_or_else(|| refused("no such shape"))?;
+            if command == "shape.order" {
+                let shape = slide.shapes.remove(at);
+                if params.get("front").and_then(Value::as_bool).unwrap_or(true) {
+                    slide.shapes.push(shape);
+                } else {
+                    slide.shapes.insert(0, shape);
+                }
+                return Ok(Value::Null);
+            }
+            if command == "shape.duplicate" {
+                let mut copy = slide.shapes.get(at).cloned().ok_or_else(|| refused("no such shape"))?;
+                copy.id.0 = new_id;
+                // a copy of a placeholder is a box of its own
+                copy.ph = None;
+                if let Some(mut x) = placed {
+                    x.x += 18.0;
+                    x.y += 18.0;
+                    copy.xfrm = Some(x);
+                }
+                slide.shapes.push(copy);
+                return Ok(json!({ "shape": new_id }));
+            }
+            let shape = slide.shapes.get_mut(at).ok_or_else(|| refused("no such shape"))?;
+            if command == "shape.rotate" {
+                let mut x = placed.ok_or_else(|| refused("the shape has no place"))?;
+                x.rot = (x.rot + number(params, "by").unwrap_or(15.0)).rem_euclid(360.0);
+                shape.xfrm = Some(x);
+                return Ok(Value::Null);
+            }
+            if let Some(fill) = params.get("fill").and_then(Value::as_str) {
+                shape.fill = Some(fill_of(fill)?);
+            }
+            if let Some(line) = params.get("line").and_then(Value::as_str) {
+                shape.line = Some(match fill_of(line)? {
+                    Fill::Solid { color } => Line::solid(color, 2.25),
+                    other => Line { fill: Some(other), ..Default::default() },
+                });
+            }
+            Ok(Value::Null)
+        }
+        "background" => {
+            let i = slide_at(pres, index(params, "slide")?)?;
+            let color = params.get("color").and_then(Value::as_str).ok_or_else(|| refused("missing `color`"))?;
+            let background = if color == "none" { None } else { Some(Background::Fill { fill: fill_of(color)? }) };
+            let all = params.get("all").and_then(Value::as_bool).unwrap_or(false);
+            for (k, slide) in pres.slides.iter_mut().enumerate() {
+                if all || k == i {
+                    Arc::make_mut(slide).background = background.clone();
+                }
+            }
+            Ok(Value::Null)
+        }
+        "design" => {
+            let name = params.get("name").and_then(Value::as_str).ok_or_else(|| refused("missing `name`"))?;
+            apply_design(pres, name)?;
+            Ok(Value::Null)
         }
         "text.set" | "format" | "shape.delete" | "shape.move" => {
             let i = slide_at(pres, index(params, "slide")?)?;
@@ -354,6 +458,71 @@ fn apply(pres: &mut Presentation, command: &str, params: &Value) -> Result<Value
         }
         _ => Err(refused(&format!("unknown command `{command}`"))),
     }
+}
+
+fn push_shape(pres: &mut Presentation, slide: usize, shape: Shape) -> Result<(), MobileError> {
+    let slide = pres.slides.get_mut(slide).ok_or_else(|| refused("no slide"))?;
+    Arc::make_mut(slide).shapes.push(shape);
+    Ok(())
+}
+
+fn colour(hex: &str) -> Result<Rgba, MobileError> {
+    Rgba::from_hex(hex).ok_or_else(|| refused("not a colour"))
+}
+
+/// `none`, or a solid fill of colour `value`.
+fn fill_of(value: &str) -> Result<Fill, MobileError> {
+    if value == "none" { Ok(Fill::None) } else { Ok(Fill::solid(ColorRef::rgb(colour(value)?))) }
+}
+
+/// The name of the coloured band a design draws on every slide.
+const BAND: &str = "Artefact band";
+
+/// Artefact's designs: background, text, two accents, the faces, and where the band goes (as
+/// fractions of the slide).
+fn apply_design(pres: &mut Presentation, name: &str) -> Result<(), MobileError> {
+    let (background, text, accent, second, heading, body, band): (&str, &str, &str, &str, &str, &str, Option<[f64; 4]>) = match name {
+        "light" => ("FFFFFF", "1F1F1F", "2E6FD8", "F26B1D", "Inter", "Inter", None),
+        "night" => ("14182B", "F5F6FA", "5B8DEF", "F2C14E", "Inter", "Inter", Some([0.0, 0.0, 1.0, 0.025])),
+        "ocean" => ("EAF4F8", "0B1F2A", "1B7FA6", "36B3A8", "Source Sans 3", "Source Sans 3", Some([0.0, 0.93, 1.0, 0.07])),
+        "coral" => ("FFF8F1", "33211B", "E8604C", "F59F00", "Source Serif 4", "Source Sans 3", Some([0.0, 0.0, 0.025, 1.0])),
+        "forest" => ("17352B", "F1F5EC", "C9A227", "6FBF8E", "Source Serif 4", "Source Sans 3", Some([0.0, 0.955, 1.0, 0.045])),
+        "classic" => ("FFFFFF", "111111", "7A1F2B", "B08D57", "Source Serif 4", "Source Serif 4", Some([0.0, 0.91, 1.0, 0.09])),
+        _ => return Err(refused(&format!("unknown design `{name}`"))),
+    };
+    let (w, h) = (pres.slide_size.width, pres.slide_size.height);
+    let mut band_shape = None;
+    if let Some([x, y, bw, bh]) = band {
+        let mut shape = Shape {
+            name: BAND.into(),
+            kind: ShapeKind::Shape,
+            geom: Geom::preset("rect"),
+            fill: Some(Fill::solid(ColorRef::scheme(SchemeSlot::Accent1))),
+            line: Some(Line { fill: Some(Fill::None), ..Default::default() }),
+            xfrm: Some(Xfrm::new(w * x, h * y, w * bw, h * bh)),
+            ..Default::default()
+        };
+        shape.id.0 = pres.alloc_id().ok_or_else(|| refused("the presentation can't grow"))?;
+        band_shape = Some(shape);
+    }
+    let (background, text, accent, second) = (colour(background)?, colour(text)?, colour(accent)?, colour(second)?);
+    for master in &mut pres.masters {
+        let master = Arc::make_mut(master);
+        let mut theme: Theme = master.theme.clone();
+        theme.name = name.into();
+        // dk1, lt1, dk2, lt2, accent1, accent2: text and background, then the accents
+        for (slot, c) in theme.colors.colors.iter_mut().zip([text, background, text, background, accent, second]) {
+            *slot = c;
+        }
+        theme.fonts.major.latin = heading.into();
+        theme.fonts.minor.latin = body.into();
+        master.theme = theme;
+        master.shapes.retain(|s| s.name != BAND);
+        if let Some(shape) = band_shape.clone() {
+            master.shapes.insert(0, shape);
+        }
+    }
+    Ok(())
 }
 
 /// `text` in place of the body's: each line a paragraph, in the looks of the one it replaces.
@@ -401,6 +570,16 @@ fn format_text(body: &mut TextBody, params: &Value) -> Result<(), MobileError> {
             r.fill = Some(Fill::solid(ColorRef::rgb(c)));
         }
     });
+    if let Some(font) = params.get("font").and_then(Value::as_str) {
+        deckcraft_model::edit::format_all(body, &|r| r.font = Some(font.into()));
+    }
+    if let Some(on) = params.get("bullets").and_then(Value::as_bool) {
+        for para in &mut body.paragraphs {
+            para.props.bullet = Some(if on { Bullet::Char { char: "\u{2022}".into() } } else { Bullet::None });
+            para.props.margin_left = Some(if on { 22.0 } else { 0.0 });
+            para.props.indent = Some(if on { -22.0 } else { 0.0 });
+        }
+    }
     let align = match params.get("align").and_then(Value::as_str) {
         Some("l") => Some(Align::Left),
         Some("c") => Some(Align::Center),

@@ -366,6 +366,8 @@ fun QuickToolbar(
     labels: Boolean = true,
     /** Everything the dock has no room for, in the fixed order its groups go in. */
     more: List<QuickTool> = emptyList(),
+    /** A solid ground instead of glass: over an office document's white pages, glass can't be read. */
+    solid: Boolean = false,
 ) {
     val width = LocalConfiguration.current.screenWidthDp
     // Leave room for a readable label and keep the remaining actions in More.
@@ -385,10 +387,12 @@ fun QuickToolbar(
             lit = null
         }
     }
-    if (clear.clean) {
+    val ground = officeGround()
+    if (clear.clean || solid) {
         Row(
             Modifier.fillMaxWidth().screenColumn().height(BottomBarHeight).padding(horizontal = 12.dp, vertical = 4.dp)
-                .cleanFloatingSurface(RoundedRectangle(16.dp)).padding(4.dp),
+                .then(if (solid) Modifier.background(ground, RoundedRectangle(16.dp)) else Modifier.cleanFloatingSurface(RoundedRectangle(16.dp)))
+                .padding(4.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             for (tool in shown) {

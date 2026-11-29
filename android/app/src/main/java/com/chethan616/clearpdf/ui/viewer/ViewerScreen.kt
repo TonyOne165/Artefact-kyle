@@ -229,7 +229,9 @@ fun ViewerScreen(vm: AppViewModel, doc: OpenDocument) {
     LaunchedEffect(ctl.barsVisible) { if (!ctl.barsVisible) zoomButtons.hide() }
     // a Word document lies as sheets on a grey desk, their edges in sight
     val isWord = doc.info.kind == com.chethan616.clearpdf.core.DocumentKind.WORD
-    val canvasLook = if (isWord) CanvasLook(background = if (c.dark) Color(0xFF2B2B30) else Color(0xFFC8CBD0), pageShadow = Color(0x66000000), invert = ctl.nightMode)
+    // the slides' thumbnails beside the slide while one is edited
+    val panelWidth = if (slideEditing) slidePanelWidth() else 0.dp
+    val canvasLook = if (isWord || slideEditing) CanvasLook(background = if (c.dark) Color(0xFF2B2B30) else Color(0xFFC8CBD0), pageShadow = Color(0x66000000), invert = ctl.nightMode)
     else CanvasLook(background = c.desk, pageShadow = c.pageEdge, invert = ctl.nightMode)
     // the page turns over: an open menu reads it now and glides to it
     LaunchedEffect(ctl.nightMode) { com.chethan616.clearpdf.ui.glass.BackdropTurns.bump(ctl.nightMode) }
@@ -262,12 +264,13 @@ fun ViewerScreen(vm: AppViewModel, doc: OpenDocument) {
             onTap = { ctl.toggleBars() },
             onScroll = { dy, atTop -> ctl.onUserScroll(dy / density.density, atTop) },
         ) else PageCanvas(
+            modifier = Modifier.padding(start = panelWidth),
             state = doc.viewer,
             images = doc.images,
             generation = doc.info.generation.toLong(),
             look = canvasLook,
             gap = if (isWord) 16.dp else with(density) { (if (c.dark) 3f else 4f).toDp() },
-            margin = if (isWord) 16.dp else 0.dp,
+            margin = if (isWord || slideEditing) 16.dp else 0.dp,
             gesturesEnabled = gesturesForTool,
             // the bars slip away as the reader scrolls on, and return as they scroll back (or reach the top)
             onScroll = { dy -> ctl.onUserScroll(dy / density.density, doc.viewer.scrollY <= 8f) },
@@ -341,7 +344,7 @@ fun ViewerScreen(vm: AppViewModel, doc: OpenDocument) {
 
         // Scrubber and page pill (continuous, three pages or more).
         Box(Modifier.fillMaxSize().then(cutoutSides)) {
-            if (vm.readingMode) {
+            if (vm.readingMode || slideEditing) {
                 Unit
             } else if (doc.pageCount >= 3 && doc.viewer.mode == PageMode.SinglePage) {
                 HorizontalScrubber(
@@ -402,10 +405,8 @@ fun ViewerScreen(vm: AppViewModel, doc: OpenDocument) {
         }
 
         // The bars.
-        if (officeEditing) Column(
-            Modifier.fillMaxWidth().align(Alignment.TopCenter).background(if (c.dark) Color(0xFF1F1F23) else Color(0xFFF7F7F9)),
-        ) {
-            Spacer(Modifier.fillMaxWidth().height(with(density) { statusPx.toDp() }))
+        if (officeEditing) Column(Modifier.fillMaxWidth().align(Alignment.TopCenter).background(officeGround())) {
+            Spacer(Modifier.fillMaxWidth().height(with(density) { statusPx.toDp() }).background(if (slideEditing) SlidesRed else WordBlue))
             Box(barSides) { if (slideEditing) SlideEditDock(vm, doc) else WordEditDock(vm, doc) }
         } else Column(Modifier.fillMaxWidth().align(Alignment.TopCenter)) {
             // the pages run up under the camera and the glass row: no band of their own up there
@@ -519,6 +520,7 @@ fun ViewerScreen(vm: AppViewModel, doc: OpenDocument) {
                             onTool = { vm.runQuickTool(doc, it) },
                             labels = vm.toolbarLabels,
                             more = layout.more,
+                            solid = doc.isOffice,
                         )
                     } else {
                         ToolSubToolbar(vm, doc)
@@ -526,7 +528,11 @@ fun ViewerScreen(vm: AppViewModel, doc: OpenDocument) {
                 }
             }
             // the pages run under the gesture bar too: no solid band there, the glass floats
-            if (ctl.barsVisible) Spacer(Modifier.fillMaxWidth().windowInsetsBottomHeight(WindowInsets.navigationBars))
+            // under an office document's white pages the system's buttons need a ground of their own
+            if (ctl.barsVisible || officeEditing) Spacer(
+                Modifier.fillMaxWidth().windowInsetsBottomHeight(WindowInsets.navigationBars)
+                    .then(if (doc.isOffice) Modifier.background(officeGround()) else Modifier),
+            )
         }
 
         // The active tool's sheets, over everything.
@@ -534,7 +540,10 @@ fun ViewerScreen(vm: AppViewModel, doc: OpenDocument) {
 
         // Word editing: the caret and selection over the pages, and the keyboard's field
         if (vm.wordEditing == doc) WordEditLayer(vm, doc)
-        if (vm.slideEditing == doc) SlideEditLayer(vm, doc)
+        if (vm.slideEditing == doc) {
+            SlideEditLayer(vm, doc, panelWidth)
+            SlidePanel(vm, doc, panelWidth)
+        }
 
         // Text selection's menu, and the glass lens over the text while a handle is dragged.
         selection.selection?.let { sel ->

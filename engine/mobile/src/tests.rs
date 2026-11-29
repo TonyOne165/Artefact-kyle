@@ -1274,3 +1274,47 @@ fn a_presentation_is_created_edited_and_saved() {
     s.export_office(again.id, "pdf".into(), pdf.to_string_lossy().into_owned()).unwrap();
     assert!(std::fs::read(pdf).unwrap().starts_with(b"%PDF"));
 }
+
+#[test]
+fn a_presentation_takes_designs_shapes_and_pictures() {
+    let path = scratch().join("Design.pptx").to_string_lossy().into_owned();
+    crate::create_presentation(path.clone()).unwrap();
+    let s = MobileSession::new();
+    let id = s.open(path.clone(), None).unwrap().id;
+    let run = |command: &str, params: String| s.slide_command(id, command.into(), params).unwrap_or_else(|e| panic!("{command}: {e}"));
+    for design in ["light", "night", "ocean", "coral", "forest", "classic"] {
+        run("design", format!(r#"{{"slide":0,"name":"{design}"}}"#));
+    }
+    run("background", r##"{"slide":0,"color":"#102030","all":true}"##.into());
+    run("background", r#"{"slide":0,"color":"none"}"#.into());
+    for layout in ["section", "two", "comparison"] {
+        run("slide.add", format!(r#"{{"after":0,"layout":"{layout}"}}"#));
+    }
+    let added: serde_json::Value = serde_json::from_str(&run("shape.add", r#"{"slide":0,"geometry":"ellipse"}"#.into())).unwrap();
+    let shape = added["shape"].as_u64().unwrap();
+    run("shape.style", format!(r##"{{"slide":0,"shape":{shape},"fill":"#00B050","line":"none"}}"##));
+    run("shape.rotate", format!(r#"{{"slide":0,"shape":{shape},"by":15}}"#));
+    run("shape.duplicate", format!(r#"{{"slide":0,"shape":{shape}}}"#));
+    run("shape.order", format!(r#"{{"slide":0,"shape":{shape},"front":false}}"#));
+    run("text.set", format!(r#"{{"slide":0,"shape":{shape},"text":"One\nTwo"}}"#));
+    run("format", format!(r#"{{"slide":0,"shape":{shape},"bullets":true,"font":"Source Serif 4"}}"#));
+    let picture = scratch().join("dot.png");
+    let mut png = Vec::new();
+    {
+        let mut encoder = png::Encoder::new(&mut png, 2, 2);
+        encoder.set_color(png::ColorType::Rgba);
+        encoder.set_depth(png::BitDepth::Eight);
+        encoder.write_header().unwrap().write_image_data(&[255; 16]).unwrap();
+    }
+    std::fs::write(&picture, png).unwrap();
+    let before = s.slide_boxes(id, 0).unwrap().len();
+    run("picture.add", json!({"slide": 0, "path": picture.to_string_lossy(), "mime": "image/png", "width": 2, "height": 2}).to_string());
+    assert_eq!(s.slide_boxes(id, 0).unwrap().len(), before + 1);
+    s.save_office(id, path.clone()).unwrap();
+    let again = s.open(path, None).unwrap();
+    assert_eq!(again.pages.len(), 4);
+    let boxes = s.slide_boxes(again.id, 0).unwrap();
+    assert_eq!(boxes.len(), before + 1);
+    assert!(boxes.iter().any(|b| !b.editable), "the picture is kept");
+    assert!(s.render_page(again.id, 0, 0.3, None).is_ok());
+}

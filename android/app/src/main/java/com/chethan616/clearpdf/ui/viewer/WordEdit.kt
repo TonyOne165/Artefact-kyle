@@ -207,30 +207,15 @@ private enum class RibbonPicker { TextColor, Highlight, Spacing }
 fun WordEditDock(vm: AppViewModel, doc: OpenDocument) {
     var tab by remember { mutableStateOf(RibbonTab.Home) }
     var picker by remember { mutableStateOf<RibbonPicker?>(null) }
-    val c = clear
-    val ground = if (c.dark) Color(0xFF1F1F23) else Color(0xFFF7F7F9)
-    Column(
-        Modifier.fillMaxWidth().height(WordRibbonHeight)
-            .background(ground)
-            .padding(horizontal = 6.dp),
-    ) {
-        Row(Modifier.fillMaxWidth().height(46.dp), verticalAlignment = Alignment.CenterVertically) {
-            RibbonKey(LucideIcons.Check, R.string.common_done, tint = RibbonAccent) { vm.stopWordEdit() }
-            RibbonTab.entries.forEach { t ->
-                Box(
-                    Modifier.weight(1f).fillMaxHeight()
-                        .clickable { tab = t; picker = null }
-                        .drawBehind {
-                            if (t == tab) drawRect(RibbonAccent, Offset(size.width * 0.2f, size.height - 3.dp.toPx()), Size(size.width * 0.6f, 3.dp.toPx()))
-                        },
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Text(stringResource(t.title), style = ClearType.BodyStrong, color = if (t == tab) RibbonAccent else c.ink, maxLines = 1)
-                }
-            }
-            RibbonKey(LucideIcons.Undo2, R.string.word_undo, enabled = doc.info.undo != null) { vm.wordRun(doc, "edit.undo") }
-            RibbonKey(LucideIcons.Redo2, R.string.word_redo, enabled = doc.info.redo != null) { vm.wordRun(doc, "edit.redo") }
-        }
+    Column(Modifier.fillMaxWidth().height(WordRibbonHeight).background(officeGround())) {
+        RibbonHeader(
+            WordBlue, RibbonTab.entries.map { it.title }, tab.ordinal, { tab = RibbonTab.entries[it]; picker = null },
+            leading = { RibbonKey(LucideIcons.Check, R.string.common_done, tint = Color.White) { vm.stopWordEdit() } },
+            trailing = {
+                RibbonKey(LucideIcons.Undo2, R.string.word_undo, enabled = doc.info.undo != null, tint = Color.White) { vm.wordRun(doc, "edit.undo") }
+                RibbonKey(LucideIcons.Redo2, R.string.word_redo, enabled = doc.info.redo != null, tint = Color.White) { vm.wordRun(doc, "edit.redo") }
+            },
+        )
         when (tab) {
             RibbonTab.File -> FileTab(vm, doc)
             RibbonTab.Home -> HomeTab(vm, doc, picker) { picker = it }
@@ -436,6 +421,43 @@ private fun LengthsDialog(title: Int, hint: Int?, fields: List<Length>, onDismis
     }
 }
 
+/** The colour of each program's ribbon header. */
+internal val WordBlue = Color(0xFF2B579A)
+internal val ExcelGreen = Color(0xFF107C41)
+internal val SlidesRed = Color(0xFFB7472A)
+
+/** The solid ground of ribbons and of bars over office pages. */
+@Composable
+internal fun officeGround(): Color = if (clear.dark) Color(0xFF1F1F23) else Color(0xFFF3F2F1)
+
+/** The ribbon's coloured top row: [leading] keys, the tabs (the open one underlined), [trailing] keys. */
+@Composable
+internal fun RibbonHeader(
+    color: Color,
+    tabs: List<Int>,
+    selected: Int,
+    onSelect: (Int) -> Unit,
+    leading: @Composable () -> Unit,
+    trailing: @Composable () -> Unit,
+) {
+    Row(Modifier.fillMaxWidth().height(46.dp).background(color).padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+        leading()
+        tabs.forEachIndexed { i, title ->
+            Box(
+                Modifier.weight(1f).fillMaxHeight()
+                    .clickable { onSelect(i) }
+                    .drawBehind {
+                        if (i == selected) drawRect(Color.White, Offset(size.width * 0.15f, size.height - 3.dp.toPx()), Size(size.width * 0.7f, 3.dp.toPx()))
+                    },
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(stringResource(title), style = ClearType.Label, color = Color.White.copy(alpha = if (i == selected) 1f else 0.82f), maxLines = 1)
+            }
+        }
+        trailing()
+    }
+}
+
 /** One line of the ribbon; what doesn't fit scrolls sideways. */
 @Composable
 internal fun RibbonRow(content: @Composable RowScope.() -> Unit) {
@@ -468,7 +490,7 @@ internal fun RibbonKey(icon: ImageVector, label: Int, enabled: Boolean = true, o
             icon,
             stringResource(label),
             Modifier.size(22.dp),
-            tint = tint ?: if (on) RibbonAccent else clear.ink.copy(alpha = if (enabled) 1f else 0.38f),
+            tint = tint?.copy(alpha = if (enabled) 1f else 0.45f) ?: if (on) RibbonAccent else clear.ink.copy(alpha = if (enabled) 1f else 0.38f),
         )
     }
 }

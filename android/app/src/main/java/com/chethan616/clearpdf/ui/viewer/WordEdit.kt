@@ -147,7 +147,7 @@ private enum class RibbonTab(val title: Int) {
 }
 
 /** What takes the ribbon's lower rows while one of these is being chosen. */
-private enum class Picker { TextColor, Highlight, Spacing }
+private enum class RibbonPicker { TextColor, Highlight, Spacing }
 
 /**
  * The ribbon while a Word document is edited, laid out as word processors lay theirs out: Done, the
@@ -156,7 +156,7 @@ private enum class Picker { TextColor, Highlight, Spacing }
 @Composable
 fun WordEditDock(vm: AppViewModel, doc: OpenDocument) {
     var tab by remember { mutableStateOf(RibbonTab.Home) }
-    var picker by remember { mutableStateOf<Picker?>(null) }
+    var picker by remember { mutableStateOf<RibbonPicker?>(null) }
     val c = clear
     val ground = if (c.dark) Color(0xFF1F1F23) else Color(0xFFF7F7F9)
     Column(
@@ -191,7 +191,7 @@ fun WordEditDock(vm: AppViewModel, doc: OpenDocument) {
 }
 
 @Composable
-private fun HomeTab(vm: AppViewModel, doc: OpenDocument, picker: Picker?, pick: (Picker?) -> Unit) {
+private fun HomeTab(vm: AppViewModel, doc: OpenDocument, picker: RibbonPicker?, pick: (RibbonPicker?) -> Unit) {
     val f = vm.wordFormat
     fun run(command: String, params: Map<String, Any?> = emptyMap()) {
         pick(null)
@@ -214,12 +214,12 @@ private fun HomeTab(vm: AppViewModel, doc: OpenDocument, picker: Picker?, pick: 
         )
         RibbonKey(LucideIcons.AArrowUp, R.string.word_font_bigger) { run("format.growFont") }
         RibbonDivider()
-        RibbonKey(LucideIcons.TextColor, R.string.word_text_color, on = picker == Picker.TextColor) { pick(if (picker == Picker.TextColor) null else Picker.TextColor) }
-        RibbonKey(LucideIcons.Highlighter, R.string.word_highlight, on = picker == Picker.Highlight) { pick(if (picker == Picker.Highlight) null else Picker.Highlight) }
+        RibbonKey(LucideIcons.TextColor, R.string.word_text_color, on = picker == RibbonPicker.TextColor) { pick(if (picker == RibbonPicker.TextColor) null else RibbonPicker.TextColor) }
+        RibbonKey(LucideIcons.Highlighter, R.string.word_highlight, on = picker == RibbonPicker.Highlight) { pick(if (picker == RibbonPicker.Highlight) null else RibbonPicker.Highlight) }
         RibbonKey(LucideIcons.ClearFormat, R.string.word_clear_format) { run("format.clear") }
     }
     when (picker) {
-        Picker.TextColor -> RibbonRow {
+        RibbonPicker.TextColor -> RibbonRow {
             RibbonChip(R.string.word_color_auto) { run("format.color", mapOf("color" to "auto")) }
             listOf(
                 R.string.word_color_red to "C00000", R.string.word_color_orange to "ED7D31", R.string.word_color_yellow to "FFC000",
@@ -227,14 +227,14 @@ private fun HomeTab(vm: AppViewModel, doc: OpenDocument, picker: Picker?, pick: 
                 R.string.word_color_purple to "7030A0", R.string.word_color_gray to "808080",
             ).forEach { (name, rgb) -> Swatch(name, Color(0xFF000000 or rgb.toLong(16))) { run("format.color", mapOf("color" to rgb)) } }
         }
-        Picker.Highlight -> RibbonRow {
+        RibbonPicker.Highlight -> RibbonRow {
             RibbonChip(R.string.word_color_none) { run("format.highlight", mapOf("color" to "none")) }
             listOf(
                 Triple(R.string.word_color_yellow, "yellow", Color.Yellow), Triple(R.string.word_color_green, "brightGreen", Color.Green),
                 Triple(R.string.word_color_turquoise, "turquoise", Color.Cyan), Triple(R.string.word_color_pink, "pink", Color.Magenta),
             ).forEach { (name, value, shade) -> Swatch(name, shade) { run("format.highlight", mapOf("color" to value)) } }
         }
-        Picker.Spacing -> RibbonRow {
+        RibbonPicker.Spacing -> RibbonRow {
             listOf(
                 R.string.word_spacing_1 to 1.0, R.string.word_spacing_115 to 1.15,
                 R.string.word_spacing_15 to 1.5, R.string.word_spacing_2 to 2.0,
@@ -250,7 +250,7 @@ private fun HomeTab(vm: AppViewModel, doc: OpenDocument, picker: Picker?, pick: 
             RibbonKey(LucideIcons.AlignCenter, R.string.word_align_center) { run("para.alignCenter") }
             RibbonKey(LucideIcons.AlignRight, R.string.word_align_right) { run("para.alignRight") }
             RibbonKey(LucideIcons.AlignJustify, R.string.word_justify) { run("para.justify") }
-            RibbonKey(LucideIcons.LineSpacing, R.string.word_line_spacing) { pick(Picker.Spacing) }
+            RibbonKey(LucideIcons.LineSpacing, R.string.word_line_spacing) { pick(RibbonPicker.Spacing) }
         }
     }
     val style = f.optString("style")

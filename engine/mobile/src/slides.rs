@@ -242,11 +242,7 @@ pub(crate) fn create(path: &str) -> Result<(), MobileError> {
 fn slide_at(pres: &Presentation, page: u32) -> Result<usize, MobileError> {
     let n = pres.slides.len();
     let i = page as usize;
-    if i < n {
-        Ok(i)
-    } else {
-        Err(MobileError::Render(format!("slide {} is out of range: the presentation has {n} slides", u64::from(page) + 1)))
-    }
+    if i < n { Ok(i) } else { Err(MobileError::Render(format!("slide {} is out of range: the presentation has {n} slides", u64::from(page) + 1))) }
 }
 
 fn refused(what: &str) -> MobileError {

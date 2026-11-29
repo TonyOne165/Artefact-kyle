@@ -684,11 +684,9 @@ fun SheetViewer(vm: AppViewModel, doc: OpenDocument) {
     var query by remember { mutableStateOf("") }
     var editing by remember { mutableStateOf(false) }
     var input by remember { mutableStateOf("") }
-    var menuAt by remember { mutableStateOf<androidx.compose.ui.geometry.Rect?>(null) }
-    var fillMenuAt by remember { mutableStateOf<androidx.compose.ui.geometry.Rect?>(null) }
     // the status bar's room whether or not it shows, so the sheet doesn't jump when it hides (#164)
     @OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
-    val topPx = with(density) { WindowInsets.statusBarsIgnoringVisibility.getTop(this) + 64.dp.toPx() } +
+    val topPx = with(density) { WindowInsets.statusBarsIgnoringVisibility.getTop(this) + SheetRibbonHeight.toPx() } +
         with(density) { ((if (searching) 56.dp else 0.dp) + (if (grid.selected != null) 56.dp else 0.dp)).toPx() }
 
     // the chosen cell's contents, for the formula bar
@@ -731,6 +729,7 @@ fun SheetViewer(vm: AppViewModel, doc: OpenDocument) {
                 .onFailure { vm.tell(it.userMessage) }
         }
     }
+    val chooseFirst = stringResource(R.string.sheet_choose_first)
     fun commit() {
         val s = grid.active ?: grid.selected ?: return
         editing = false
@@ -741,37 +740,35 @@ fun SheetViewer(vm: AppViewModel, doc: OpenDocument) {
         }
     }
 
-    // Full screen while reading (#164), as the PDF viewer: the bars slide away as the sheet scrolls and
-    // a tap brings them back. They stay while a cell is chosen, typed in or searched for.
-    var barsShown by remember { mutableStateOf(true) }
-    val busy = searching || editing || grid.selected != null
-    // read live inside the collector below: captured once, it stayed "not busy", so opening search (which
-    // moves the grid down under the search field) hid every bar above it
-    val busyNow by androidx.compose.runtime.rememberUpdatedState(busy)
-    LaunchedEffect(grid) {
-        var last = grid.pan
-        androidx.compose.runtime.snapshotFlow { grid.pan }.collect { p ->
-            if ((p - last).getDistance() > 6f && !busyNow) barsShown = false
-            last = p
-        }
-    }
-    LaunchedEffect(busy) { if (busy) barsShown = true }
-    val barsIn by androidx.compose.animation.core.animateFloatAsState(if (barsShown) 1f else 0f, com.chethan616.clearpdf.ui.glass.Fluid.quick(), label = "sheetBars")
-    val view = androidx.compose.ui.platform.LocalView.current
-    androidx.compose.runtime.DisposableEffect(barsShown) {
-        val window = (view.context as? android.app.Activity)?.window
-        if (window != null) {
-            val insets = androidx.core.view.WindowCompat.getInsetsController(window, view)
-            insets.systemBarsBehavior = androidx.core.view.WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
-            if (barsShown) insets.show(androidx.core.view.WindowInsetsCompat.Type.systemBars())
-            else insets.hide(androidx.core.view.WindowInsetsCompat.Type.systemBars())
-        }
-        onDispose {
-            (view.context as? android.app.Activity)?.window?.let {
-                androidx.core.view.WindowCompat.getInsetsController(it, view).show(androidx.core.view.WindowInsetsCompat.Type.systemBars())
+    val actions = SheetActions(
+        run = { command, params, needsCell ->
+            if (needsCell && grid.selected == null) vm.tell(chooseFirst) else {
+                editing = false
+                run(command, params)
             }
-        }
-    }
+        },
+        newSheet = {
+            val count = grid.sheets.size
+            editing = false
+            scope.launch {
+                runCatching { eng.command { sheetCommand(doc.id, grid.current.toUInt(), CellSpan(0u, 0u, 0u, 0u), "home.insertSheet", Engine.toJson(mapOf("before" to count)).toString()) } }
+                    .onSuccess { after(); grid.show(count) }
+                    .onFailure { vm.tell(it.userMessage) }
+            }
+        },
+        export = { vm.exportOffice(doc, it) },
+        save = { scope.launch { vm.save(doc) } },
+        print = { vm.print(doc) },
+        share = { scope.launch { vm.save(doc, quiet = true); vm.share(doc) } },
+        back = { vm.closeDocument() },
+        search = {
+            searching = !searching
+            if (!searching) {
+                grid.hits = emptyList()
+                query = ""
+            }
+        },
+    )
 
     val backdrop = rememberLayerBackdrop()
     val gridFocus = androidx.compose.ui.platform.LocalFocusManager.current
@@ -779,12 +776,7 @@ fun SheetViewer(vm: AppViewModel, doc: OpenDocument) {
         Box(Modifier.fillMaxSize().layerBackdrop(backdrop)) {
             SheetGrid(
                 grid, top = topPx,
-                onCell = onCell@{ cell ->
-                    // the bars away (full screen): a tap brings them back, and chooses nothing
-                    if (!barsShown) {
-                        barsShown = true
-                        return@onCell
-                    }
+                onCell = { cell ->
                     // a tap on the sheet takes the focus from the search field (and its cursor)
                     if (searching) gridFocus.clearFocus()
                     // a tap chooses the cell; a tap on the chosen cell opens it for typing
@@ -802,35 +794,10 @@ fun SheetViewer(vm: AppViewModel, doc: OpenDocument) {
             )
         }
         CompositionLocalProvider(LocalBackdrop provides backdrop, LocalGlassInk provides chrome.color) {
-            Column(Modifier.fillMaxWidth().align(Alignment.TopCenter).graphicsLayer { translationY = -(1f - barsIn) * size.height; alpha = barsIn }) {
-                Spacer(Modifier.windowInsetsTopHeight(WindowInsets.statusBars))
-                Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-                    GlassCircle(onClick = { vm.closeDocument() }, label = stringResource(R.string.common_back)) { GlassIcon(LucideIcons.ChevronLeft, null, Modifier.size(22.dp)) }
-                    Spacer(Modifier.size(10.dp))
-                    Column(Modifier.weight(1f).then(chrome.modifier).glassBar(edge = chrome.edge, lift = chrome.lift).padding(horizontal = 16.dp, vertical = 6.dp)) {
-                        Text(doc.title, style = ClearType.BodyStrong, color = LocalGlassInk.current, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        grid.sheets.getOrNull(grid.current)?.let { Text(it.name + if (doc.info.dirty) " · " + stringResource(R.string.sheet_edited) else "", style = ClearType.Caption, color = LocalGlassInk.current.copy(alpha = 0.62f), maxLines = 1) }
-                    }
-                    Spacer(Modifier.size(10.dp))
-                    GlassCircle(
-                        onClick = {
-                            searching = !searching
-                            if (!searching) {
-                                grid.hits = emptyList()
-                                query = ""
-                            }
-                        },
-                        label = stringResource(R.string.viewer_find_in_document),
-                        surface = if (searching) Candy.Sky.copy(alpha = 0.22f) else Color.Unspecified,
-                    ) {
-                        GlassIcon(if (searching) LucideIcons.X else LucideIcons.Search, null, Modifier.size(20.dp), tint = if (searching) Candy.Sky else LocalGlassInk.current)
-                    }
-                    Spacer(Modifier.size(10.dp))
-                    var moreRect by remember { mutableStateOf(androidx.compose.ui.geometry.Rect.Zero) }
-                    GlassCircle(
-                        onClick = { menuAt = moreRect }, label = stringResource(R.string.common_more_options),
-                        modifier = Modifier.onGloballyPositioned { moreRect = it.boundsInWindow() },
-                    ) { GlassIcon(LucideIcons.MoreHorizontal, null, Modifier.size(20.dp)) }
+            Column(Modifier.fillMaxWidth().align(Alignment.TopCenter)) {
+                Column(Modifier.fillMaxWidth().background(if (c.dark) Color(0xFF1F1F23) else Color(0xFFF7F7F9))) {
+                    Spacer(Modifier.windowInsetsTopHeight(WindowInsets.statusBars))
+                    SheetRibbon(actions, doc.info.undo != null, doc.info.redo != null, searching, grid.sheets.getOrNull(grid.current)?.name.orEmpty())
                 }
                 if (searching) {
                     val searchFocus = remember { FocusRequester() }
@@ -1033,7 +1000,7 @@ fun SheetViewer(vm: AppViewModel, doc: OpenDocument) {
                 }
             }
 
-            Column(Modifier.fillMaxWidth().align(Alignment.BottomCenter).graphicsLayer { translationY = (1f - barsIn) * size.height; alpha = barsIn }.imePadding()) {
+            Column(Modifier.fillMaxWidth().align(Alignment.BottomCenter).imePadding()) {
                 // the sheets: glass tabs for a few, else a pill with the sheet's name that lists them all
                 val visible = grid.sheets.withIndex().filter { !it.value.hidden }
                 if (visible.size in 2..4) {
@@ -1066,74 +1033,11 @@ fun SheetViewer(vm: AppViewModel, doc: OpenDocument) {
                         })
                     }
                 }
-                // the dock: the chosen cell's formatting, else the workbook's tools
-                Row(
-                    Modifier.fillMaxWidth().height(64.dp).padding(horizontal = 12.dp, vertical = 8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                ) {
-                    val cell = grid.selected
-                    Row(
-                        Modifier.weight(1f).fillMaxHeight().glassBar().horizontalScroll(rememberScrollState()).padding(horizontal = 8.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        if (cell == null) {
-                            DockKey(LucideIcons.FilePdf, stringResource(R.string.office_export_pdf)) { vm.exportOffice(doc, "pdf") }
-                            var saveRect by remember { mutableStateOf(androidx.compose.ui.geometry.Rect.Zero) }
-                            DockKey(LucideIcons.SaveAs, stringResource(R.string.office_save_as), modifier = Modifier.onGloballyPositioned { saveRect = it.boundsInWindow() }) { menuAt = saveRect }
-                            DockKey(LucideIcons.Printer, stringResource(R.string.sheet_print)) { vm.print(doc) }
-                            DockKey(LucideIcons.Share2, stringResource(R.string.common_share)) { vm.share(doc) }
-                            DockKey(LucideIcons.Undo2, stringResource(R.string.word_undo), doc.info.undo != null) { run("edit.undo") }
-                            DockKey(LucideIcons.Redo2, stringResource(R.string.word_redo), doc.info.redo != null) { run("edit.redo") }
-                        } else {
-                            DockKey(LucideIcons.Undo2, stringResource(R.string.word_undo), doc.info.undo != null) { run("edit.undo") }
-                            DockKey(LucideIcons.Redo2, stringResource(R.string.word_redo), doc.info.redo != null) { run("edit.redo") }
-                            DockKey(LucideIcons.Bold, stringResource(R.string.word_bold)) { run("home.bold") }
-                            DockKey(LucideIcons.Italic, stringResource(R.string.word_italic)) { run("home.italic") }
-                            var fillRect by remember { mutableStateOf(androidx.compose.ui.geometry.Rect.Zero) }
-                            DockKey(LucideIcons.PaintBucket, stringResource(R.string.sheet_fill), modifier = Modifier.onGloballyPositioned { fillRect = it.boundsInWindow() }) { fillMenuAt = fillRect }
-                            DockKey(LucideIcons.AlignLeft, stringResource(R.string.word_align_left)) { run("home.alignLeft") }
-                            DockKey(LucideIcons.AlignCenter, stringResource(R.string.word_align_center)) { run("home.alignCenter") }
-                            DockKey(LucideIcons.AlignRight, stringResource(R.string.word_align_right)) { run("home.alignRight") }
-                            DockKey(LucideIcons.WrapText, stringResource(R.string.sheet_wrap)) { run("home.wrapText") }
-                            DockKey(LucideIcons.Percent, stringResource(R.string.sheet_percent)) { run("home.percent") }
-                            DockKey(LucideIcons.Hash, stringResource(R.string.sheet_comma)) { run("home.comma") }
-                            DockKey(LucideIcons.RowsAdd, stringResource(R.string.sheet_insert_row)) { run("home.insertRows") }
-                            DockKey(LucideIcons.ColumnsAdd, stringResource(R.string.sheet_insert_column)) { run("home.insertColumns") }
-                            DockKey(LucideIcons.Trash2, stringResource(R.string.sheet_clear)) { run("edit.clearContents") }
-                        }
-                    }
-                    if (cell != null) GlassCircle(onClick = { grid.selected = null; editing = false }, size = 48.dp, tint = Candy.Sky, label = stringResource(R.string.common_done)) {
-                        GlassIcon(LucideIcons.Check, null, Modifier.size(19.dp))
-                    }
-                }
                 Spacer(Modifier.windowInsetsBottomHeight(WindowInsets.navigationBars))
             }
         }
     }
 
-    menuAt?.let { at ->
-        val formats = remember { mutableStateOf<List<String>>(emptyList()) }
-        LaunchedEffect(Unit) { formats.value = runCatching { eng.command { exportFormats(doc.id) } }.getOrDefault(emptyList()) }
-        GlassMenu(at, { menuAt = null }, buildList {
-            add(GlassMenuItem(stringResource(R.string.office_export_pdf), LucideIcons.FilePdf) { vm.exportOffice(doc, "pdf") })
-            for (f in formats.value.filter { it != "pdf" }) add(GlassMenuItem(stringResource(R.string.office_save_as_format, f.uppercase()), LucideIcons.SaveAs) { vm.exportOffice(doc, f) })
-            add(GlassMenuItem(stringResource(R.string.sheet_print), LucideIcons.Printer) { vm.print(doc) })
-            add(GlassMenuItem(stringResource(R.string.common_share), LucideIcons.Share2) { vm.share(doc) })
-        })
-    }
-    fillMenuAt?.let { at ->
-        val fills = listOf(R.string.sheet_fill_yellow to "#FFF2A8", R.string.sheet_fill_green to "#C9F2D0", R.string.sheet_fill_blue to "#CFE3FF", R.string.sheet_fill_pink to "#FFD3E0", R.string.sheet_fill_none to "none")
-        GlassMenu(at, { fillMenuAt = null }, fills.map { (label, hex) -> GlassMenuItem(stringResource(label), LucideIcons.PaintBucket) { run("home.fillColor", mapOf("color" to hex)) } })
-    }
-}
-
-/** One glyph of a dock, in the glass's ink. */
-@Composable
-private fun DockKey(icon: ImageVector, label: String, enabled: Boolean = true, modifier: Modifier = Modifier, onClick: () -> Unit) {
-    Box(modifier.size(40.dp).pressable({ if (enabled) onClick() }), contentAlignment = Alignment.Center) {
-        GlassIcon(icon, label, Modifier.size(21.dp).graphicsLayer { alpha = if (enabled) 1f else 0.35f })
-    }
 }
 
 /**

@@ -187,7 +187,7 @@ fun androidx.compose.ui.graphics.drawscope.DrawScope.drawWordMargins(vm: AppView
 /** The ribbon's height, which the pages keep clear of. */
 val WordRibbonHeight = 184.dp
 
-private val RibbonAccent = Color(0xFF2B6CD4)
+internal val RibbonAccent = Color(0xFF2B6CD4)
 
 private enum class RibbonTab(val title: Int) {
     File(R.string.word_tab_file),
@@ -438,7 +438,7 @@ private fun LengthsDialog(title: Int, hint: Int?, fields: List<Length>, onDismis
 
 /** One line of the ribbon; what doesn't fit scrolls sideways. */
 @Composable
-private fun RibbonRow(content: @Composable RowScope.() -> Unit) {
+internal fun RibbonRow(content: @Composable RowScope.() -> Unit) {
     Row(
         Modifier.fillMaxWidth().height(44.dp).horizontalScroll(rememberScrollState()),
         verticalAlignment = Alignment.CenterVertically,
@@ -449,7 +449,7 @@ private fun RibbonRow(content: @Composable RowScope.() -> Unit) {
 
 /** A line of chips under a small name, which stays put while they scroll. */
 @Composable
-private fun RibbonGroup(name: Int, content: @Composable RowScope.() -> Unit) {
+internal fun RibbonGroup(name: Int, content: @Composable RowScope.() -> Unit) {
     Row(Modifier.fillMaxWidth().height(44.dp), verticalAlignment = Alignment.CenterVertically) {
         Text(stringResource(name), style = ClearType.BodyStrong, color = clear.inkSoft, maxLines = 1, modifier = Modifier.width(96.dp).padding(start = 6.dp))
         RibbonRow(content)
@@ -457,7 +457,7 @@ private fun RibbonGroup(name: Int, content: @Composable RowScope.() -> Unit) {
 }
 
 @Composable
-private fun RibbonKey(icon: ImageVector, label: Int, enabled: Boolean = true, on: Boolean = false, tint: Color? = null, onClick: () -> Unit) {
+internal fun RibbonKey(icon: ImageVector, label: Int, enabled: Boolean = true, on: Boolean = false, tint: Color? = null, onClick: () -> Unit) {
     Box(
         Modifier.size(40.dp).clip(RoundedCornerShape(8.dp))
             .background(if (on) RibbonAccent.copy(alpha = 0.22f) else Color.Transparent)
@@ -474,7 +474,7 @@ private fun RibbonKey(icon: ImageVector, label: Int, enabled: Boolean = true, on
 }
 
 @Composable
-private fun RibbonChip(name: Int, on: Boolean = false, onClick: () -> Unit) {
+internal fun RibbonChip(name: Int, on: Boolean = false, onClick: () -> Unit) {
     Box(
         Modifier.padding(horizontal = 2.dp).height(36.dp).clip(RoundedCornerShape(8.dp))
             .background(if (on) RibbonAccent.copy(alpha = 0.22f) else clear.ink.copy(alpha = 0.07f))
@@ -487,7 +487,7 @@ private fun RibbonChip(name: Int, on: Boolean = false, onClick: () -> Unit) {
 }
 
 @Composable
-private fun Swatch(name: Int, shade: Color, onClick: () -> Unit) {
+internal fun Swatch(name: Int, shade: Color, onClick: () -> Unit) {
     val label = stringResource(name)
     Box(
         Modifier.size(40.dp).clickable(onClickLabel = label, onClick = onClick).semantics { contentDescription = label },
@@ -498,6 +498,6 @@ private fun Swatch(name: Int, shade: Color, onClick: () -> Unit) {
 }
 
 @Composable
-private fun RibbonDivider() {
+internal fun RibbonDivider() {
     Box(Modifier.padding(horizontal = 4.dp).width(1.dp).height(26.dp).background(clear.ink.copy(alpha = 0.18f)))
 }

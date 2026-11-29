@@ -1176,3 +1176,56 @@ fn apa_and_ieee_set_the_page_up() {
     assert_eq!(s.word_page_setup(again).unwrap().left, 72.0);
     assert!(s.word_apply_norm(id, "mla".into()).is_err());
 }
+
+#[test]
+fn the_spreadsheet_ribbons_commands_run() {
+    let s = MobileSession::new();
+    let id = s.open(book_file("Item,Price\nPears,4\nApples,3\n", "Ribbon.xlsx"), None).unwrap().id;
+    let span = |row0, col0, row1, col1| CellSpan { row0, col0, row1, col1 };
+    let run = |area: CellSpan, command: &str, params: &str| {
+        s.sheet_command(id, 0, area, command.into(), params.into()).unwrap_or_else(|e| panic!("{command} {params}: {e}"));
+    };
+    // AutoSum under the numbers
+    run(span(3, 1, 3, 1), "formulas.autoSum", r#"{"function":"SUM"}"#);
+    assert_eq!(s.sheet_input(id, 0, 3, 1).unwrap(), "=SUM(B2:B3)");
+    let price = span(1, 1, 2, 1);
+    for (command, params) in [
+        ("home.underline", ""),
+        ("home.increaseFontSize", ""),
+        ("home.decreaseFontSize", ""),
+        ("home.fontColor", r##"{"color":"#C00000"}"##),
+        ("home.fillColor", r##"{"color":"#FFF2A8"}"##),
+        ("home.borders", r#"{"preset":"all"}"#),
+        ("home.alignMiddle", ""),
+        ("home.accounting", r#"{"symbol":"$"}"#),
+        ("home.increaseDecimal", ""),
+        ("home.decreaseDecimal", ""),
+        ("home.numberFormat", r#"{"code":"dd/mm/yyyy"}"#),
+        ("home.columnWidth", r#"{"chars":20}"#),
+        ("home.rowHeight", r#"{"points":24}"#),
+        ("home.autofitColumnWidth", ""),
+        ("edit.clearFormats", ""),
+        ("edit.copy", ""),
+    ] {
+        run(price, command, params);
+    }
+    run(span(1, 3, 1, 3), "edit.paste", "");
+    assert_eq!(s.sheet_input(id, 0, 2, 3).unwrap(), "3");
+    run(span(5, 0, 5, 1), "home.mergeCenter", "");
+    assert_eq!(s.sheet_merges(id, 0).unwrap().len(), 1);
+    run(span(5, 0, 5, 1), "home.unmergeCells", "");
+    for kind in ["column", "bar", "line", "pie"] {
+        run(span(0, 0, 2, 1), "insert.chart", &format!(r#"{{"type":"{kind}"}}"#));
+    }
+    assert_eq!(s.sheet_charts(id, 0).unwrap().len(), 4);
+    run(span(1, 0, 2, 1), "data.sortAscending", "");
+    run(span(1, 1, 1, 1), "view.freezePanes", "");
+    run(span(0, 0, 0, 0), "view.freezeTopRow", "");
+    run(span(0, 0, 0, 0), "view.unfreezePanes", "");
+    run(span(0, 0, 0, 0), "home.insertSheet", r#"{"before":1}"#);
+    assert_eq!(s.sheets(id).unwrap().len(), 2);
+    s.sheet_command(id, 1, span(0, 0, 0, 0), "sheet.rename".into(), r#"{"name":"Notes"}"#.into()).unwrap();
+    assert_eq!(s.sheets(id).unwrap()[1].name, "Notes");
+    s.sheet_command(id, 1, span(0, 0, 0, 0), "home.deleteSheet".into(), String::new()).unwrap();
+    assert_eq!(s.sheets(id).unwrap().len(), 1);
+}

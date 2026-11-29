@@ -13,6 +13,11 @@ import androidx.compose.ui.unit.dp
  */
 @Suppress("DEPRECATION")
 object LucideIcons {
+    val ClipboardPaste: ImageVector get() = Icons.Rounded.ContentPaste
+    val Borders: ImageVector get() = Icons.Rounded.BorderAll
+    val AlignTop: ImageVector get() = Icons.Rounded.VerticalAlignTop
+    val AlignMiddle: ImageVector get() = Icons.Rounded.VerticalAlignCenter
+    val AlignBottom: ImageVector get() = Icons.Rounded.VerticalAlignBottom
     val AArrowDown: ImageVector get() = Icons.Rounded.TextDecrease
     val AArrowUp: ImageVector get() = Icons.Rounded.TextIncrease
     val ALargeSmall: ImageVector get() = Icons.Rounded.FormatSize

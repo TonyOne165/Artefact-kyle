@@ -73,6 +73,7 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.chethan616.clearpdf.R
 import com.chethan616.clearpdf.ui.AppViewModel
 import com.chethan616.clearpdf.ui.LucideIcons
@@ -252,6 +253,7 @@ private fun HomeTab(vm: AppViewModel, doc: OpenDocument, picker: RibbonPicker?, 
         RibbonKey(LucideIcons.TextColor, R.string.word_text_color, on = picker == RibbonPicker.TextColor) { pick(if (picker == RibbonPicker.TextColor) null else RibbonPicker.TextColor) }
         RibbonKey(LucideIcons.Highlighter, R.string.word_highlight, on = picker == RibbonPicker.Highlight) { pick(if (picker == RibbonPicker.Highlight) null else RibbonPicker.Highlight) }
         RibbonKey(LucideIcons.ClearFormat, R.string.word_clear_format) { run("format.clear") }
+        RibbonSignature()
     }
     when (picker) {
         RibbonPicker.TextColor -> RibbonRow {
@@ -456,6 +458,16 @@ internal fun RibbonHeader(
         }
         trailing()
     }
+}
+
+/** The owner's signature, in a handwritten face, at the end of the row with the letter colour's A. */
+@Composable
+internal fun RibbonSignature() {
+    Text(
+        stringResource(R.string.ribbon_signature),
+        style = TextStyle(fontFamily = androidx.compose.ui.text.font.FontFamily.Cursive, fontWeight = FontWeight.Bold, fontSize = 22.sp),
+        color = clear.ink, maxLines = 1, modifier = Modifier.padding(start = 16.dp, end = 8.dp),
+    )
 }
 
 /** One line of the ribbon; what doesn't fit scrolls sideways. */

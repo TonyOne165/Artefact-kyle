@@ -30,6 +30,7 @@ import com.chethan616.clearpdf.ui.viewer.RibbonDivider
 import com.chethan616.clearpdf.ui.viewer.RibbonGroup
 import com.chethan616.clearpdf.ui.viewer.RibbonKey
 import com.chethan616.clearpdf.ui.viewer.RibbonRow
+import com.chethan616.clearpdf.ui.viewer.RibbonSignature
 import com.chethan616.clearpdf.ui.viewer.Swatch
 
 /** The ribbon's height: the tabs and two rows of tools. */
@@ -125,6 +126,7 @@ internal fun SheetRibbon(actions: SheetActions, canUndo: Boolean, canRedo: Boole
                     RibbonDivider()
                     RibbonKey(LucideIcons.Trash2, R.string.sheet_clear) { cells("edit.clearContents") }
                     RibbonKey(LucideIcons.ClearFormat, R.string.word_clear_format) { cells("edit.clearFormats") }
+                    RibbonSignature()
                 }
                 when (picker) {
                     SheetPicker.TextColor -> RibbonRow {

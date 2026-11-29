@@ -34,7 +34,7 @@ mod xls_art;
 
 pub use photo::PhotoEditor;
 pub use sheets::{CellEdge, CellSpan, CellView, SheetAxes, SheetChart, SheetInfo, SheetPicture, SheetStats};
-pub use word::{WordCaret, WordParagraph};
+pub use word::{WordCaret, WordPageSetup, WordParagraph};
 #[cfg(test)]
 mod tests;
 mod word;
@@ -937,6 +937,36 @@ impl MobileSession {
     pub fn word_paragraph_at(&self, doc: u64, page: u32, x: f32, y: f32) -> Result<Option<WordParagraph>, MobileError> {
         let d = self.office(doc).ok_or(MobileError::NoDocument(doc))?;
         d.as_word().ok_or(MobileError::NoDocument(doc))?.paragraph_at(page, x, y)
+    }
+
+    /// Type `text`, which has line breaks, over the paragraph being edited: each line becomes a
+    /// paragraph. Returns the paragraph the caret ends in.
+    pub fn word_type_lines(&self, doc: u64, text: String) -> Result<Option<WordParagraph>, MobileError> {
+        let d = self.office(doc).ok_or(MobileError::NoDocument(doc))?;
+        d.as_word().ok_or(MobileError::NoDocument(doc))?.type_lines(&text)
+    }
+
+    /// The caret's paragraph, selected for editing in place.
+    pub fn word_paragraph_here(&self, doc: u64) -> Result<Option<WordParagraph>, MobileError> {
+        let d = self.office(doc).ok_or(MobileError::NoDocument(doc))?;
+        d.as_word().ok_or(MobileError::NoDocument(doc))?.paragraph_here()
+    }
+
+    /// Join the caret's paragraph to the one before it. Returns the paragraph left.
+    pub fn word_join_previous(&self, doc: u64) -> Result<Option<WordParagraph>, MobileError> {
+        let d = self.office(doc).ok_or(MobileError::NoDocument(doc))?;
+        d.as_word().ok_or(MobileError::NoDocument(doc))?.join_previous()
+    }
+
+    /// Set Word document `doc` up as `norm` asks: `apa` or `ieee`.
+    pub fn word_apply_norm(&self, doc: u64, norm: String) -> Result<(), MobileError> {
+        let d = self.office(doc).ok_or(MobileError::NoDocument(doc))?;
+        d.as_word().ok_or(MobileError::NoDocument(doc))?.apply_norm(&norm)
+    }
+
+    /// Word document `doc`'s margins and columns (`None` for any other document).
+    pub fn word_page_setup(&self, doc: u64) -> Option<WordPageSetup> {
+        self.office(doc).and_then(|d| d.as_word().map(|w| w.page_setup()))
     }
 
     /// Where Word document `doc`'s caret is, and its selection.

@@ -59,7 +59,7 @@ class DocLayout(
                 // side by side, the pages share the width (less the gap between them)
                 val scale = max(1f, (viewW - 2 * margin - (cols - 1) * gap) / cols) / widest
                 val bottoms = FloatArray(pages.size)
-                var y = padTop
+                var y = padTop + margin
                 var i = 0
                 while (i < pages.size) {
                     val row = pages.subList(i, min(i + cols, pages.size))
@@ -78,7 +78,7 @@ class DocLayout(
                 }
                 rowBottom = bottoms
                 width = viewW
-                height = if (pages.isEmpty()) viewH else y - gap + padBottom
+                height = if (pages.isEmpty()) viewH else y - gap + margin + padBottom
             }
             PageMode.SinglePage -> {
                 val availW = max(1f, viewW - 2 * margin)

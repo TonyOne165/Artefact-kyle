@@ -6,6 +6,9 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
+import com.chethan616.clearpdf.ui.glass.GlassDialog
+import com.chethan616.clearpdf.ui.glass.GlassTextField
 import androidx.compose.material3.Icon
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.shape.CircleShape
@@ -87,34 +90,61 @@ fun WordEditLayer(vm: AppViewModel, doc: OpenDocument) {
     val para = vm.wordPara ?: return
     val v = doc.viewer
     val density = androidx.compose.ui.platform.LocalDensity.current
+    // a page just added is not laid out yet
+    if (para.page.toInt() >= v.pages.size) return
     val a = v.pageToScreen(para.page.toInt(), para.x0, para.y0)
-    // an empty paragraph has no width of its own: its box runs to the right margin
+    // the box runs to the right margin (of its column), as a line does; in a table, as wide as its text
     val pageWidth = doc.info.pages.getOrNull(para.page.toInt())?.width ?: para.x1
-    val right = if (para.text.isEmpty()) maxOf(para.x1, pageWidth - para.x0) else para.x1
+    val setup = vm.wordPage
+    val lineEnd = when {
+        setup == null -> pageWidth - para.x0
+        setup.columns.toInt() <= 1 -> pageWidth - setup.right
+        else -> {
+            val n = setup.columns.toInt()
+            para.x0 + (pageWidth - setup.left - setup.right - 14.4f * (n - 1)) / n
+        }
+    }
+    val right = if (para.cell && para.text.isNotEmpty()) para.x1 else maxOf(para.x1, lineEnd)
     val b = v.pageToScreen(para.page.toInt(), right, para.y1)
     val f = vm.wordFormat
     val points = f.optDouble("size", 11.0).toFloat().takeIf { it > 0f } ?: 11f
     val px = points * v.pixelsPerPoint(para.page.toInt())
     val sp = with(density) { (px / fontScale).toSp() }
     val focus = remember(para) { FocusRequester() }
-    var value by remember(para) { mutableStateOf(TextFieldValue(vm.wordDraft, TextRange(vm.wordDraft.length))) }
+    var value by remember(para) { mutableStateOf(TextFieldValue(vm.wordDraft, TextRange((vm.wordCursor ?: vm.wordDraft.length).coerceIn(0, vm.wordDraft.length)))) }
     LaunchedEffect(para) { focus.requestFocus() }
     // the box kept in sight above the keyboard and the dock
     val imeBottom = androidx.compose.foundation.layout.WindowInsets.ime.getBottom(density)
-    LaunchedEffect(para, imeBottom) {
-        val room = v.viewH - imeBottom - with(density) { (RibbonHeight + 24.dp).toPx() }
-        if (b.y > room) v.setScroll(v.scrollX, v.scrollY + (b.y - room))
+    LaunchedEffect(para, imeBottom, v.padBottom) {
+        val top = v.pageToScreen(para.page.toInt(), para.x0, para.y0).y
+        val end = v.pageToScreen(para.page.toInt(), para.x0, para.y1).y
+        val room = v.viewH - imeBottom - with(density) { 32.dp.toPx() }
+        if (end > room) v.setScroll(v.scrollX, v.scrollY + (end - room))
+        else if (top < v.padTop) v.setScroll(v.scrollX, v.scrollY - (v.padTop - top))
     }
+    // kept under the ribbon when the page is scrolled past it
+    val padTop = v.padTop
     with(density) {
+      Box(Modifier.fillMaxSize().padding(top = padTop.toDp()).clipToBounds()) {
         Box(
-            Modifier.offset { androidx.compose.ui.unit.IntOffset(a.x.toInt(), a.y.toInt()) }
+            Modifier.offset { androidx.compose.ui.unit.IntOffset(a.x.toInt(), (a.y - padTop).toInt()) }
                 .width((b.x - a.x).toDp() + 6.dp).heightIn(min = (b.y - a.y).toDp() + 6.dp)
                 .background(Color.White).drawBehind { drawRect(Candy.Sky, size = size, style = Stroke(2.dp.toPx())) }
                 .padding(3.dp),
         ) {
             BasicTextField(
                 value = value,
-                onValueChange = { value = it; vm.wordDraft = it.text },
+                onValueChange = {
+                    if ('\n' in it.text) {
+                        // Enter: a new paragraph, the cursor where it was in the new line
+                        val at = it.selection.start
+                        val lineStart = it.text.lastIndexOf('\n', at - 1) + 1
+                        vm.wordEnter(doc, it.text, (at - lineStart).coerceAtLeast(0))
+                    } else {
+                        value = it
+                        vm.wordDraft = it.text
+                    }
+                },
                 textStyle = TextStyle(
                     color = f.optString("color").takeIf { it.length == 6 }?.toLongOrNull(16)?.let { Color(0xFF000000 or it) } ?: Color.Black,
                     fontSize = sp, lineHeight = sp * 1.2f,
@@ -132,15 +162,35 @@ fun WordEditLayer(vm: AppViewModel, doc: OpenDocument) {
                 modifier = Modifier.fillMaxWidth().focusRequester(focus),
             )
         }
+      }
     }
 }
 
-/** The ribbon's height, which the paragraph box keeps clear of. */
-private val RibbonHeight = 184.dp
+/** The corners of each page's margins, as word processors mark them while editing. */
+fun androidx.compose.ui.graphics.drawscope.DrawScope.drawWordMargins(vm: AppViewModel, doc: OpenDocument) {
+    val setup = vm.wordPage ?: return
+    val v = doc.viewer
+    val arm = 14.dp.toPx()
+    val shade = Color(0xFFA0A4AB)
+    for (i in v.visiblePages()) {
+        val page = doc.info.pages.getOrNull(i) ?: continue
+        val xs = listOf(setup.left to -1f, page.width - setup.right to 1f)
+        val ys = listOf(setup.top to -1f, page.height - setup.bottom to 1f)
+        for ((x, dx) in xs) for ((y, dy) in ys) {
+            val p = v.pageToScreen(i, x, y)
+            drawLine(shade, p, Offset(p.x + dx * arm, p.y), 1.dp.toPx())
+            drawLine(shade, p, Offset(p.x, p.y + dy * arm), 1.dp.toPx())
+        }
+    }
+}
+
+/** The ribbon's height, which the pages keep clear of. */
+val WordRibbonHeight = 184.dp
 
 private val RibbonAccent = Color(0xFF2B6CD4)
 
 private enum class RibbonTab(val title: Int) {
+    File(R.string.word_tab_file),
     Home(R.string.word_tab_home),
     Insert(R.string.word_insert),
     Layout(R.string.word_tab_layout),
@@ -150,8 +200,8 @@ private enum class RibbonTab(val title: Int) {
 private enum class RibbonPicker { TextColor, Highlight, Spacing }
 
 /**
- * The ribbon while a Word document is edited, laid out as word processors lay theirs out: Done, the
- * tabs (Home, Insert, Layout), undo and redo, and under them the tab's tools on a solid ground.
+ * The ribbon while a Word document is edited, at the top as word processors have it: Done, the
+ * tabs (File, Home, Insert, Layout), undo and redo, and under them the tab's tools on a solid ground.
  */
 @Composable
 fun WordEditDock(vm: AppViewModel, doc: OpenDocument) {
@@ -160,8 +210,7 @@ fun WordEditDock(vm: AppViewModel, doc: OpenDocument) {
     val c = clear
     val ground = if (c.dark) Color(0xFF1F1F23) else Color(0xFFF7F7F9)
     Column(
-        Modifier.fillMaxWidth().height(RibbonHeight)
-            .clip(RoundedCornerShape(topStart = 18.dp, topEnd = 18.dp))
+        Modifier.fillMaxWidth().height(WordRibbonHeight)
             .background(ground)
             .padding(horizontal = 6.dp),
     ) {
@@ -183,6 +232,7 @@ fun WordEditDock(vm: AppViewModel, doc: OpenDocument) {
             RibbonKey(LucideIcons.Redo2, R.string.word_redo, enabled = doc.info.redo != null) { vm.wordRun(doc, "edit.redo") }
         }
         when (tab) {
+            RibbonTab.File -> FileTab(vm, doc)
             RibbonTab.Home -> HomeTab(vm, doc, picker) { picker = it }
             RibbonTab.Insert -> InsertTab(vm, doc)
             RibbonTab.Layout -> LayoutTab(vm, doc)
@@ -259,6 +309,21 @@ private fun HomeTab(vm: AppViewModel, doc: OpenDocument, picker: RibbonPicker?, 
         RibbonChip(R.string.word_heading_1, on = style == "Heading1") { run("para.heading1") }
         RibbonChip(R.string.word_heading_2, on = style == "Heading2") { run("para.heading2") }
         RibbonChip(R.string.word_heading_3, on = style == "Heading3") { run("para.heading3") }
+        RibbonDivider()
+        RibbonChip(R.string.word_join_previous) { pick(null); vm.wordJoinPrevious(doc) }
+    }
+}
+
+@Composable
+private fun FileTab(vm: AppViewModel, doc: OpenDocument) {
+    RibbonGroup(R.string.word_group_export) {
+        RibbonChip(R.string.office_export_pdf) { vm.wordFlush(doc) { vm.exportOffice(doc, "pdf") } }
+        RibbonChip(R.string.office_save_as) { vm.wordFlush(doc) { doc.controller.sheet = ViewerSheet.SaveAs } }
+    }
+    RibbonGroup(R.string.word_group_document) {
+        RibbonChip(R.string.word_save) { vm.wordFlush(doc) {} }
+        RibbonChip(R.string.sheet_print) { vm.wordFlush(doc) { vm.print(doc) } }
+        RibbonChip(R.string.word_share) { vm.wordFlush(doc) { vm.share(doc) } }
     }
 }
 
@@ -285,18 +350,89 @@ private fun InsertTab(vm: AppViewModel, doc: OpenDocument) {
 @Composable
 private fun LayoutTab(vm: AppViewModel, doc: OpenDocument) {
     fun run(command: String, key: String, value: String) = vm.wordRun(doc, command, mapOf(key to value))
-    RibbonGroup(R.string.word_orientation) {
-        RibbonChip(R.string.word_portrait) { run("layout.orientation", "value", "portrait") }
-        RibbonChip(R.string.word_landscape) { run("layout.orientation", "value", "landscape") }
+    var dialog by remember { mutableStateOf<LayoutDialog?>(null) }
+    RibbonGroup(R.string.word_group_norms) {
+        RibbonChip(R.string.word_norm_apa) { vm.wordNorm(doc, "apa") }
+        RibbonChip(R.string.word_norm_ieee) { vm.wordNorm(doc, "ieee") }
+        RibbonDivider()
+        RibbonChip(R.string.word_indents) { dialog = LayoutDialog.Indents }
     }
     RibbonGroup(R.string.word_margins) {
+        RibbonChip(R.string.word_margins_custom) { dialog = LayoutDialog.Margins }
         RibbonChip(R.string.word_margins_normal) { run("layout.margins", "preset", "normal") }
         RibbonChip(R.string.word_margins_narrow) { run("layout.margins", "preset", "narrow") }
         RibbonChip(R.string.word_margins_wide) { run("layout.margins", "preset", "wide") }
     }
     RibbonGroup(R.string.word_paper) {
-        RibbonChip(R.string.word_size_a4) { run("layout.size", "name", "A4") }
         RibbonChip(R.string.word_size_letter) { run("layout.size", "name", "Letter") }
+        RibbonChip(R.string.word_size_a4) { run("layout.size", "name", "A4") }
+        RibbonDivider()
+        RibbonChip(R.string.word_portrait) { run("layout.orientation", "value", "portrait") }
+        RibbonChip(R.string.word_landscape) { run("layout.orientation", "value", "landscape") }
+    }
+    when (dialog) {
+        LayoutDialog.Margins -> {
+            val m = vm.wordPage
+            LengthsDialog(
+                R.string.word_margins, null,
+                listOf(
+                    Length("top", R.string.word_side_top, m?.top), Length("bottom", R.string.word_side_bottom, m?.bottom),
+                    Length("left", R.string.word_side_left, m?.left), Length("right", R.string.word_side_right, m?.right),
+                ),
+                onDismiss = { dialog = null },
+            ) { vm.wordRun(doc, "layout.margins", it) }
+        }
+        LayoutDialog.Indents -> LengthsDialog(
+            R.string.word_indents, R.string.word_indents_hint,
+            listOf(
+                Length("left", R.string.word_side_left, null), Length("right", R.string.word_side_right, null),
+                Length("firstLine", R.string.word_first_line, null),
+            ),
+            onDismiss = { dialog = null },
+        ) { vm.wordRun(doc, "para.indents", it) }
+        null -> Unit
+    }
+}
+
+private enum class LayoutDialog { Margins, Indents }
+
+/** A length asked for in centimetres: the command's [key], its name and its value now (points). */
+private class Length(val key: String, val label: Int, val points: Float?)
+
+private const val PointsPerCm = 72f / 2.54f
+
+/** Lengths typed in centimetres; [onApply] gets those filled in, in points. */
+@Composable
+private fun LengthsDialog(title: Int, hint: Int?, fields: List<Length>, onDismiss: () -> Unit, onApply: (Map<String, Any?>) -> Unit) {
+    val typed = remember {
+        androidx.compose.runtime.mutableStateListOf<String>().apply {
+            addAll(fields.map { f -> f.points?.let { String.format(java.util.Locale.US, "%.2f", it / PointsPerCm) }.orEmpty() })
+        }
+    }
+    GlassDialog(
+        onDismiss = onDismiss,
+        title = stringResource(title),
+        confirm = stringResource(R.string.word_apply),
+        onConfirm = {
+            val values = fields.indices.mapNotNull { i ->
+                typed[i].replace(',', '.').trim().toFloatOrNull()?.let { fields[i].key to it * PointsPerCm }
+            }.toMap()
+            if (values.isNotEmpty()) onApply(values)
+            onDismiss()
+        },
+        dismiss = stringResource(R.string.word_cancel),
+        onDismissButton = onDismiss,
+    ) {
+        if (hint != null) Text(stringResource(hint), style = ClearType.BodyStrong, color = clear.inkSoft)
+        fields.forEachIndexed { i, f ->
+            Row(Modifier.fillMaxWidth().padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text(stringResource(f.label), style = ClearType.BodyStrong, color = clear.ink, modifier = Modifier.width(112.dp))
+                GlassTextField(
+                    typed[i], { typed[i] = it }, "cm", Modifier.weight(1f),
+                    keyboardOptions = KeyboardOptions(keyboardType = androidx.compose.ui.text.input.KeyboardType.Text),
+                )
+            }
+        }
     }
 }
 

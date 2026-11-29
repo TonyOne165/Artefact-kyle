@@ -1838,4 +1838,25 @@
     <string name="word_orientation">Orientación</string>
     <string name="word_margins">Márgenes</string>
     <string name="word_paper">Tamaño</string>
+    <string name="word_tab_file">Archivo</string>
+    <string name="word_join_previous">Unir con anterior</string>
+    <string name="word_group_export">Exportar</string>
+    <string name="word_group_document">Documento</string>
+    <string name="word_save">Guardar</string>
+    <string name="word_share">Compartir</string>
+    <string name="word_group_norms">Normas</string>
+    <string name="word_norm_apa">APA 7</string>
+    <string name="word_norm_ieee">IEEE</string>
+    <string name="word_indents">Sangría…</string>
+    <string name="word_margins_custom">Personalizar…</string>
+    <string name="word_side_top">Superior</string>
+    <string name="word_side_bottom">Inferior</string>
+    <string name="word_side_left">Izquierdo</string>
+    <string name="word_side_right">Derecho</string>
+    <string name="word_first_line">Primera línea</string>
+    <string name="word_indents_hint">En centímetros, para el párrafo seleccionado. Una primera línea negativa da sangría francesa. Los campos vacíos no cambian.</string>
+    <string name="word_apply">Aplicar</string>
+    <string name="word_cancel">Cancelar</string>
+    <string name="word_applied_apa">APA 7 aplicado: Carta, márgenes de 2.54 cm, Times New Roman 12, interlineado doble</string>
+    <string name="word_applied_ieee">IEEE aplicado: Carta, dos columnas, Times New Roman 10</string>
 </resources>

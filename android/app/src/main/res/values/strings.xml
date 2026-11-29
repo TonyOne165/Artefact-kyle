@@ -1856,4 +1856,25 @@
     <string name="word_orientation">Orientation</string>
     <string name="word_margins">Margins</string>
     <string name="word_paper">Paper</string>
+    <string name="word_tab_file">File</string>
+    <string name="word_join_previous">Join with previous</string>
+    <string name="word_group_export">Export</string>
+    <string name="word_group_document">Document</string>
+    <string name="word_save">Save</string>
+    <string name="word_share">Share</string>
+    <string name="word_group_norms">Standards</string>
+    <string name="word_norm_apa">APA 7</string>
+    <string name="word_norm_ieee">IEEE</string>
+    <string name="word_indents">Indents…</string>
+    <string name="word_margins_custom">Custom…</string>
+    <string name="word_side_top">Top</string>
+    <string name="word_side_bottom">Bottom</string>
+    <string name="word_side_left">Left</string>
+    <string name="word_side_right">Right</string>
+    <string name="word_first_line">First line</string>
+    <string name="word_indents_hint">In centimetres, for the selected paragraph. A negative first line hangs it. Empty fields stay as they are.</string>
+    <string name="word_apply">Apply</string>
+    <string name="word_cancel">Cancel</string>
+    <string name="word_applied_apa">APA 7 applied: Letter, 2.54 cm margins, Times New Roman 12, double spacing</string>
+    <string name="word_applied_ieee">IEEE applied: Letter, two columns, Times New Roman 10</string>
 </resources>

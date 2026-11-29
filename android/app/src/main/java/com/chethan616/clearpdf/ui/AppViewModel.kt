@@ -1,5 +1,6 @@
 package com.chethan616.clearpdf.ui
 
+import kotlinx.coroutines.sync.withLock
 import android.app.ActivityManager
 import com.chethan616.clearpdf.ui.home.FileTool
 import com.chethan616.clearpdf.ui.viewer.FillElement
@@ -2850,13 +2851,33 @@ class AppViewModel(app: Application, private val saved: SavedStateHandle) : Andr
     /** WordCraft's formatting at the caret (`bold`, `italic`, ... as `format.state` gives it). */
     var wordFormat by mutableStateOf(org.json.JSONObject())
 
+    /** Where the cursor starts in the paragraph box (null: at its end). */
+    var wordCursor: Int? = null
+
+    /** The margins and columns of the document being edited, in points. */
+    var wordPage by mutableStateOf<com.chethan616.clearpdf.core.WordPageSetup?>(null)
+
+    /** One edit at a time: each one reads what the one before left. */
+    private val wordLock = kotlinx.coroutines.sync.Mutex()
+
+    private fun wordJob(block: suspend (Engine) -> Unit) {
+        val eng = engine ?: return
+        viewModelScope.launch {
+            wordLock.withLock {
+                runCatching { block(eng) }.onFailure { tell(it.userMessage) }
+            }
+        }
+    }
+
     /** Start editing Word document [doc]: a tap places the caret, the keyboard types. */
     fun startWordEdit(doc: OpenDocument) {
         wordEditing = doc
         wordCaret = null
         wordPara = null
+        wordPage = null
         doc.selection.clear()
         doc.controller.barsVisible = true
+        wordJob { eng -> wordPage = eng.command { wordPageSetup(doc.id) } }
         // the keyboard waits for a place to type: a tap on the page puts the caret there
         tell(text(R.string.word_tap_to_type))
     }
@@ -2864,7 +2885,7 @@ class AppViewModel(app: Application, private val saved: SavedStateHandle) : Andr
     /** Leave editing; the changes are saved with the document (as on closing it). */
     fun stopWordEdit() {
         val doc = wordEditing ?: return
-        viewModelScope.launch {
+        wordJob {
             commitWordPara(doc)
             wordEditing = null
             wordCaret = null
@@ -2884,65 +2905,104 @@ class AppViewModel(app: Application, private val saved: SavedStateHandle) : Andr
         refresh(doc)
     }
 
+    /** [para] opened in the editing box; the pages must be up to date already. */
+    private suspend fun showWordPara(doc: OpenDocument, para: com.chethan616.clearpdf.core.WordParagraph?, cursor: Int? = null) {
+        refreshWordCaret(doc)
+        wordCursor = cursor
+        wordDraft = para?.text.orEmpty()
+        wordPara = para
+    }
+
+    /** Run [change] on the open paragraph (its typing goes in first), then show it again. */
+    private fun wordChange(doc: OpenDocument, change: suspend (Engine) -> Unit) = wordJob { eng ->
+        val open = wordPara != null
+        if (open && wordDraft != wordPara?.text) {
+            commitWordPara(doc)
+            eng.command { wordParagraphHere(doc.id) }
+        }
+        try {
+            change(eng)
+        } finally {
+            refresh(doc)
+            wordPage = eng.command { wordPageSetup(doc.id) }
+            if (open) showWordPara(doc, eng.command { wordParagraphHere(doc.id) }) else refreshWordCaret(doc)
+        }
+    }
+
     /** Run WordCraft command [command] on [doc], then show its result: the pages, caret and formatting. */
     fun wordRun(doc: OpenDocument, command: String, params: Map<String, Any?> = emptyMap()) {
-        val eng = engine ?: return
-        viewModelScope.launch {
-            val json = Engine.toJson(params).toString()
-            runCatching { eng.command { wordCommand(doc.id, command, json) } }
-                .onSuccess { refresh(doc); refreshWordCaret(doc) }
-                .onFailure { tell(it.userMessage) }
-        }
+        val json = Engine.toJson(params).toString()
+        wordChange(doc) { eng -> eng.command { wordCommand(doc.id, command, json) } }
+    }
+
+    /** Set the document up as [norm] asks (`apa` or `ieee`). */
+    fun wordNorm(doc: OpenDocument, norm: String) = wordChange(doc) { eng ->
+        eng.command { wordApplyNorm(doc.id, norm) }
+        tell(text(if (norm == "apa") R.string.word_applied_apa else R.string.word_applied_ieee))
+    }
+
+    /** Enter in the paragraph box: [typed] has the line breaks, and the box moves to the new line. */
+    fun wordEnter(doc: OpenDocument, typed: String, cursor: Int) = wordJob { eng ->
+        if (wordPara == null) return@wordJob
+        val para = eng.command { wordTypeLines(doc.id, typed) }
+        wordPara = null
+        refresh(doc)
+        showWordPara(doc, para, cursor)
+    }
+
+    /** The open paragraph joins the one before it (an empty one is removed). */
+    fun wordJoinPrevious(doc: OpenDocument) = wordJob { eng ->
+        commitWordPara(doc)
+        val para = eng.command { wordJoinPrevious(doc.id) }
+        refresh(doc)
+        showWordPara(doc, para)
+    }
+
+    /** What is typed goes in and is saved, then [then] (export, share, print) uses the document. */
+    fun wordFlush(doc: OpenDocument, then: () -> Unit) = wordJob {
+        commitWordPara(doc)
+        save(doc, quiet = true)
+        then()
     }
 
     /**
      * Run a command that adds something (a table, a page break): the open paragraph goes in first,
      * and a selection is collapsed to its end so the new content doesn't replace it.
      */
-    fun wordInsert(doc: OpenDocument, command: String, params: Map<String, Any?> = emptyMap(), after: String? = null) {
-        val eng = engine ?: return
-        viewModelScope.launch {
-            val untouched = wordPara?.let { it.text.isNotEmpty() && it.text == wordDraft } ?: false
-            commitWordPara(doc)
-            runCatching {
-                eng.command {
-                    // with a selection, Right only collapses it; an edited paragraph is collapsed already
-                    if (untouched) wordCommand(doc.id, "caret.right", "{}")
-                    wordCommand(doc.id, command, Engine.toJson(params).toString())
-                    if (after != null) wordCommand(doc.id, after, "{}")
-                }
-            }.onFailure { tell(it.userMessage) }
+    fun wordInsert(doc: OpenDocument, command: String, params: Map<String, Any?> = emptyMap(), after: String? = null) = wordJob { eng ->
+        val untouched = wordPara?.let { it.text.isNotEmpty() && it.text == wordDraft } ?: false
+        commitWordPara(doc)
+        try {
+            eng.command {
+                // with a selection, Right only collapses it; an edited paragraph is collapsed already
+                if (untouched) wordCommand(doc.id, "caret.right", "{}")
+                wordCommand(doc.id, command, Engine.toJson(params).toString())
+                if (after != null) wordCommand(doc.id, after, "{}")
+            }
+        } finally {
             refresh(doc)
             refreshWordCaret(doc)
         }
     }
 
-    /** A tap on [doc]'s page while editing: the caret goes there ([extend]: the selection grows to it). */
-    fun wordTap(doc: OpenDocument, at: com.chethan616.clearpdf.ui.viewer.PagePoint) {
-        val eng = engine ?: return
-        viewModelScope.launch {
-            // the paragraph open before goes in first, then the one tapped opens in its box
-            commitWordPara(doc)
-            val para = runCatching { eng.command { wordParagraphAt(doc.id, at.page.toUInt(), at.x, at.y) } }.getOrNull() ?: return@launch
-            refreshWordCaret(doc)
-            wordDraft = para.text
-            wordPara = para
-        }
+    /** A tap on [doc]'s page while editing: the paragraph there opens (under the last one, a new one). */
+    fun wordTap(doc: OpenDocument, at: com.chethan616.clearpdf.ui.viewer.PagePoint) = wordJob { eng ->
+        // the paragraph open before goes in first, then the one tapped opens in its box
+        commitWordPara(doc)
+        val para = eng.command { wordParagraphAt(doc.id, at.page.toUInt(), at.x, at.y) } ?: return@wordJob
+        refresh(doc)
+        showWordPara(doc, para)
     }
 
     /** A long press while editing: the word there is selected (to format or replace it). */
-    fun wordSelectWord(doc: OpenDocument, at: com.chethan616.clearpdf.ui.viewer.PagePoint) {
-        val eng = engine ?: return
-        viewModelScope.launch {
-            val place = Engine.toJson(mapOf("page" to at.page, "x" to at.x, "y" to at.y)).toString()
-            runCatching {
-                eng.command {
-                    wordCommand(doc.id, "caret.set", place)
-                    wordCommand(doc.id, "select.word", "")
-                }
-            }.onFailure { tell(it.userMessage) }
-            refreshWordCaret(doc)
+    fun wordSelectWord(doc: OpenDocument, at: com.chethan616.clearpdf.ui.viewer.PagePoint) = wordJob { eng ->
+        commitWordPara(doc)
+        val place = Engine.toJson(mapOf("page" to at.page, "x" to at.x, "y" to at.y)).toString()
+        eng.command {
+            wordCommand(doc.id, "caret.set", place)
+            wordCommand(doc.id, "select.word", "")
         }
+        refreshWordCaret(doc)
     }
 
     private suspend fun refreshWordCaret(doc: OpenDocument) {

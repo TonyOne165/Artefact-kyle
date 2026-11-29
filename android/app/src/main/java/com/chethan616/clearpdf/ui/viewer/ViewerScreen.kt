@@ -45,6 +45,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.draw.clip
+import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.imePadding
 import com.chethan616.clearpdf.ui.LucideIcons
 import com.chethan616.clearpdf.ui.BarIcon
@@ -142,11 +143,17 @@ fun ViewerScreen(vm: AppViewModel, doc: OpenDocument) {
     var quickExtraPx by remember { mutableIntStateOf(0) }
     val bottomPx = with(density) { if (ctl.tool == ViewerTool.None) QuickBarHeight.toPx() + quickExtraPx else BottomBarHeight.toPx() }
     // keyed on the document too: one opened over another (Create, Combine) has a fresh page view
-    LaunchedEffect(doc, statusPx, navPx, ctl.tool, vm.readingMode, bottomPx, vm.barsOverPage) {
+    // editing a Word document: the ribbon above the pages, the keyboard below them
+    val wordEditing = vm.wordEditing == doc
+    val ribbonPx = with(density) { WordRibbonHeight.toPx() }
+    val keyboardPx = if (wordEditing) WindowInsets.ime.getBottom(density).toFloat() else 0f
+    LaunchedEffect(doc, statusPx, navPx, ctl.tool, vm.readingMode, bottomPx, vm.barsOverPage, wordEditing, keyboardPx) {
         // Keep the page viewport fixed while Find replaces the top bar. Releasing the bottom-bar
         // space here shifts every page at the same time as the search pill animates.
         val bottomShown = !vm.readingMode
-        if (vm.barsOverPage) {
+        if (wordEditing) {
+            doc.viewer.setPadding(top = statusPx + ribbonPx, bottom = maxOf(keyboardPx, navPx))
+        } else if (vm.barsOverPage) {
             // over the page: it runs from the top of the screen, under the camera, and on under the
             // dock; the glass bars float over it (only the gesture bar is kept clear)
             doc.viewer.setPadding(top = 0f, bottom = navPx)
@@ -217,9 +224,15 @@ fun ViewerScreen(vm: AppViewModel, doc: OpenDocument) {
     val desktop = remember(config) { isDesktop(context, config) }
     val zoomButtons = remember(doc) { ZoomButtonsState(scope) }
     LaunchedEffect(ctl.barsVisible) { if (!ctl.barsVisible) zoomButtons.hide() }
-    val canvasLook = CanvasLook(background = c.desk, pageShadow = c.pageEdge, invert = ctl.nightMode)
+    // a Word document lies as sheets on a grey desk, their edges in sight
+    val isWord = doc.info.kind == com.chethan616.clearpdf.core.DocumentKind.WORD
+    val canvasLook = if (isWord) CanvasLook(background = if (c.dark) Color(0xFF2B2B30) else Color(0xFFC8CBD0), pageShadow = Color(0x66000000), invert = ctl.nightMode)
+    else CanvasLook(background = c.desk, pageShadow = c.pageEdge, invert = ctl.nightMode)
     // the page turns over: an open menu reads it now and glides to it
     LaunchedEffect(ctl.nightMode) { com.chethan616.clearpdf.ui.glass.BackdropTurns.bump(ctl.nightMode) }
+
+    // Back leaves Word editing (saving), not the document
+    BackHandler(enabled = wordEditing) { vm.stopWordEdit() }
 
     BackHandler(enabled = ctl.searching || ctl.tool != ViewerTool.None || selection.selection != null) {
         when {
@@ -250,7 +263,8 @@ fun ViewerScreen(vm: AppViewModel, doc: OpenDocument) {
             images = doc.images,
             generation = doc.info.generation.toLong(),
             look = canvasLook,
-            gap = with(density) { (if (c.dark) 3f else 4f).toDp() },
+            gap = if (isWord) 16.dp else with(density) { (if (c.dark) 3f else 4f).toDp() },
+            margin = if (isWord) 16.dp else 0.dp,
             gesturesEnabled = gesturesForTool,
             // the bars slip away as the reader scrolls on, and return as they scroll back (or reach the top)
             onScroll = { dy -> ctl.onUserScroll(dy / density.density, doc.viewer.scrollY <= 8f) },
@@ -298,6 +312,7 @@ fun ViewerScreen(vm: AppViewModel, doc: OpenDocument) {
                 if (!doc.info.commentsHidden) drawNotes(doc, ctl.nightMode, vm.selectedComment?.takeIf { it.first === doc }?.second)
                 vm.selectedComment?.takeIf { it.first === doc }?.second?.let { drawCommentSelection(doc, it) }
                 vm.readAloud?.let { drawReadAloud(doc, it) }
+                if (vm.wordEditing == doc) drawWordMargins(vm, doc)
                 drawSearchHits(doc)
                 drawSelection(doc)
                 drawLinkFlash(doc)
@@ -364,7 +379,7 @@ fun ViewerScreen(vm: AppViewModel, doc: OpenDocument) {
             nameChip = false
         }
         androidx.compose.animation.AnimatedVisibility(
-            nameChip && ctl.tool == ViewerTool.None,
+            nameChip && ctl.tool == ViewerTool.None && !wordEditing,
             modifier = Modifier.align(Alignment.TopCenter).padding(top = with(density) { (statusPx + topPx).toDp() } + 10.dp),
             enter = androidx.compose.animation.fadeIn(), exit = androidx.compose.animation.fadeOut(),
         ) {
@@ -382,7 +397,12 @@ fun ViewerScreen(vm: AppViewModel, doc: OpenDocument) {
         }
 
         // The bars.
-        Column(Modifier.fillMaxWidth().align(Alignment.TopCenter)) {
+        if (wordEditing) Column(
+            Modifier.fillMaxWidth().align(Alignment.TopCenter).background(if (c.dark) Color(0xFF1F1F23) else Color(0xFFF7F7F9)),
+        ) {
+            Spacer(Modifier.fillMaxWidth().height(with(density) { statusPx.toDp() }))
+            Box(barSides) { WordEditDock(vm, doc) }
+        } else Column(Modifier.fillMaxWidth().align(Alignment.TopCenter)) {
             // the pages run up under the camera and the glass row: no band of their own up there
             Spacer(Modifier.fillMaxWidth().height(with(density) { statusPx.toDp() }))
             GlassBars(ctl.barsVisible, fromTop = true) {
@@ -479,7 +499,7 @@ fun ViewerScreen(vm: AppViewModel, doc: OpenDocument) {
             GlassBars(ctl.barsVisible && !ctl.searching && !vm.readingMode, fromTop = false) {
                 Column(barSides) {
                     if (vm.wordEditing == doc) {
-                        WordEditDock(vm, doc)
+                        // the ribbon is at the top
                     } else if (ctl.tool == ViewerTool.None) {
                         // one layout for the dock, the header's rows and More: no tool in two places
                         val layout = toolLayout(

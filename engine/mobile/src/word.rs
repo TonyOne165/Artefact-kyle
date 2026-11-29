@@ -36,6 +36,18 @@ pub struct WordParagraph {
     pub y0: f32,
     pub x1: f32,
     pub y1: f32,
+    /// Inside a table cell: its editing box stays the size of its text.
+    pub cell: bool,
+}
+
+/// The page setup of a Word document's last (usually only) section, in points.
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct WordPageSetup {
+    pub top: f32,
+    pub bottom: f32,
+    pub left: f32,
+    pub right: f32,
+    pub columns: u32,
 }
 
 /// Commands that only move the caret or read: the document's version stays.
@@ -128,9 +140,22 @@ impl WordDocument {
     }
 
     /// The paragraph at point (`x`, `y`) of page `page`, selected (without its paragraph mark), with
-    /// its text and box: what the app edits in place, as it edits a PDF's text.
+    /// its text and box: what the app edits in place, as it edits a PDF's text. A tap under the
+    /// document's last paragraph starts a new one there, to go on writing.
     pub(crate) fn paragraph_at(&self, page: u32, x: f32, y: f32) -> Result<Option<WordParagraph>, MobileError> {
         self.run("caret.set", &serde_json::json!({ "page": page, "x": x, "y": y }))?;
+        let Some(found) = self.paragraph_here()? else { return Ok(None) };
+        let below = page > found.page || (page == found.page && y > found.y1 + 4.0);
+        if below && !found.text.is_empty() && self.at_document_end() {
+            self.collapse_to_end()?;
+            self.run("text.newParagraph", &serde_json::json!({}))?;
+            return self.paragraph_here();
+        }
+        Ok(Some(found))
+    }
+
+    /// The caret's paragraph, selected as [`Self::paragraph_at`] selects one.
+    pub(crate) fn paragraph_here(&self) -> Result<Option<WordParagraph>, MobileError> {
         self.run("select.paragraph", &serde_json::json!({}))?;
         // the paragraph mark stays out of the selection: replacing the text keeps the paragraph
         let mut text = self.lock().session.selected_text();
@@ -138,17 +163,98 @@ impl WordDocument {
             text.pop();
             self.run("caret.left", &serde_json::json!({ "extend": true }))?;
         }
+        let cell = self.lock().session.sel.focus.path.cell().is_some();
         let Some(c) = self.caret() else { return Ok(None) };
         let mut rects = c.selection.chunks(5).filter(|r| r.len() == 5);
         let Some(first) = rects.next() else {
-            return Ok(Some(WordParagraph { text, page: c.page, x0: c.x, y0: c.top, x1: c.x + 1.0, y1: c.top + c.height }));
+            return Ok(Some(WordParagraph { text, page: c.page, x0: c.x, y0: c.top, x1: c.x + 1.0, y1: c.top + c.height, cell }));
         };
         let page_of = first.first().copied().unwrap_or(0.0) as u32;
         let mut b = [first[1], first[2], first[3], first[4]];
         for r in rects.filter(|r| r.first().copied().unwrap_or(-1.0) as u32 == page_of) {
             b = [b[0].min(r[1]), b[1].min(r[2]), b[2].max(r[3]), b[3].max(r[4])];
         }
-        Ok(Some(WordParagraph { text, page: page_of, x0: b[0], y0: b[1], x1: b[2], y1: b[3] }))
+        Ok(Some(WordParagraph { text, page: page_of, x0: b[0], y0: b[1], x1: b[2], y1: b[3], cell }))
+    }
+
+    /// Whether the selection reaches the end of its story.
+    fn at_document_end(&self) -> bool {
+        let s = self.lock();
+        let (_, end) = s.session.sel.ordered();
+        end == s.session.doc.end_of(end.story)
+    }
+
+    /// A selection becomes a caret at its end; a caret stays where it is.
+    fn collapse_to_end(&self) -> Result<(), MobileError> {
+        let selected = {
+            let s = self.lock();
+            s.session.sel.anchor != s.session.sel.focus
+        };
+        if selected {
+            self.run("caret.right", &serde_json::json!({}))?;
+        }
+        Ok(())
+    }
+
+    /// Type `text`, which has line breaks, over the selected paragraph: each line is a paragraph
+    /// (Enter). Returns the paragraph the caret ends in.
+    pub(crate) fn type_lines(&self, text: &str) -> Result<Option<WordParagraph>, MobileError> {
+        let selected = self.lock().session.selected_text();
+        // Enter at the end of an untouched paragraph: nothing is retyped, so its formatting stays
+        if text.strip_suffix('\n') == Some(selected.as_str()) {
+            self.collapse_to_end()?;
+            self.run("text.newParagraph", &serde_json::json!({}))?;
+        } else {
+            self.run("text.insert", &serde_json::json!({ "text": text, "paragraphs": true }))?;
+        }
+        self.paragraph_here()
+    }
+
+    /// Backspace at the start of the caret's paragraph: it joins the one before (an empty one goes).
+    pub(crate) fn join_previous(&self) -> Result<Option<WordParagraph>, MobileError> {
+        self.paragraph_here()?;
+        let selected = {
+            let s = self.lock();
+            s.session.sel.anchor != s.session.sel.focus
+        };
+        if selected {
+            self.run("caret.left", &serde_json::json!({}))?;
+        }
+        self.run("text.backspace", &serde_json::json!({}))?;
+        self.paragraph_here()
+    }
+
+    /// Set the page and the text styles up as `norm` asks: `apa` (APA 7) or `ieee` (conference
+    /// paper). The styles change, so text already written and text still to come both follow.
+    pub(crate) fn apply_norm(&self, norm: &str) -> Result<(), MobileError> {
+        use serde_json::json;
+        let (size, spacing, align, first_line, margins, columns) = match norm {
+            "apa" => (12.0, 2.0, "left", 36.0, [72.0, 72.0, 72.0, 72.0], 1),
+            "ieee" => (10.0, 1.0, "justify", 10.0, [54.0, 72.0, 45.0, 45.0], 2),
+            _ => return Err(MobileError::Command(format!("unknown norm `{norm}`"))),
+        };
+        let font = "Times New Roman";
+        let para = |align: &str, first: f32| {
+            json!({ "align": align, "indentFirst": first, "spaceBefore": 0.0, "spaceAfter": 0.0,
+                    "lineSpacing": { "rule": "multiple", "value": spacing } })
+        };
+        self.run("styles.modify", &json!({ "style": "Normal", "chr": { "font": font, "size": size }, "para": para(align, first_line) }))?;
+        for heading in ["Heading1", "Heading2", "Heading3"] {
+            // a document without this heading style has nothing to change
+            let style = json!({ "style": heading, "chr": { "font": font, "size": size, "bold": true, "color": "auto" }, "para": para("left", 0.0) });
+            let _ = self.run("styles.modify", &style);
+        }
+        self.run("layout.size", &json!({ "name": "Letter" }))?;
+        let [top, bottom, left, right] = margins;
+        self.run("layout.margins", &json!({ "top": top, "bottom": bottom, "left": left, "right": right }))?;
+        self.run("layout.columns", &json!({ "count": columns, "space": 14.4, "apply": "document" }))?;
+        Ok(())
+    }
+
+    pub(crate) fn page_setup(&self) -> WordPageSetup {
+        let s = self.lock();
+        let x = &s.session.doc.last_section;
+        WordPageSetup { top: x.margin_top, bottom: x.margin_bottom, left: x.margin_left, right: x.margin_right, columns: x.columns.count }
     }
 
     /// The caret (or the selection) as it is drawn.

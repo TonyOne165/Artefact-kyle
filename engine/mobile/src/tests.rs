@@ -1132,3 +1132,47 @@ fn a_new_workbook_takes_a_value_and_saves() {
     s.save_office(info.id, out.clone()).unwrap();
     assert_eq!(s.open(out, None).unwrap().kind, DocumentKind::Sheets);
 }
+
+/// The paragraph of a fresh document holding `text` that has `word`, picked as a tap picks it.
+fn tapped_paragraph(s: &MobileSession, id: u64, word: &str) -> crate::WordParagraph {
+    let hit = s.find_in_page(id, 0, word.into(), false, false).unwrap().remove(0);
+    s.word_paragraph_at(id, 0, hit.rects[0] + 2.0, (hit.rects[1] + hit.rects[3]) / 2.0).unwrap().unwrap()
+}
+
+#[test]
+fn enter_and_a_tap_below_start_new_word_paragraphs() {
+    let s = MobileSession::new();
+    let id = s.open(word_file("Title line", "Enter.docx"), None).unwrap().id;
+    let p = tapped_paragraph(&s, id, "Title");
+    // Enter at the end
+    let next = s.word_type_lines(id, "Title line\n".into()).unwrap().unwrap();
+    assert_eq!(next.text, "");
+    assert!(next.y0 > p.y0);
+    s.word_command(id, "text.insert".into(), r#"{"text":"Body"}"#.into()).unwrap();
+    assert_eq!(s.page_plain_text(id, 0).unwrap().split_whitespace().collect::<Vec<_>>(), ["Title", "line", "Body"]);
+    // a tap well under the last paragraph opens an empty one after it
+    let body = tapped_paragraph(&s, id, "Body");
+    let below = s.word_paragraph_at(id, 0, body.x0 + 2.0, body.y1 + 200.0).unwrap().unwrap();
+    assert_eq!(below.text, "");
+    assert!(below.y0 > body.y0);
+    // and the empty one can be taken out again
+    let back = s.word_join_previous(id).unwrap().unwrap();
+    assert_eq!(back.text, "Body");
+}
+
+#[test]
+fn apa_and_ieee_set_the_page_up() {
+    let s = MobileSession::new();
+    let path = word_file("Some writing.", "Norms.docx");
+    let id = s.open(path.clone(), None).unwrap().id;
+    s.word_apply_norm(id, "ieee".into()).unwrap();
+    let ieee = s.word_page_setup(id).unwrap();
+    assert_eq!((ieee.top, ieee.bottom, ieee.left, ieee.right, ieee.columns), (54.0, 72.0, 45.0, 45.0, 2));
+    s.word_apply_norm(id, "apa".into()).unwrap();
+    let apa = s.word_page_setup(id).unwrap();
+    assert_eq!((apa.top, apa.left, apa.columns), (72.0, 72.0, 1));
+    s.save_office(id, path.clone()).unwrap();
+    let again = s.open(path, None).unwrap().id;
+    assert_eq!(s.word_page_setup(again).unwrap().left, 72.0);
+    assert!(s.word_apply_norm(id, "mla".into()).is_err());
+}

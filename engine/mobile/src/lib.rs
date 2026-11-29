@@ -34,6 +34,7 @@ mod xls_art;
 
 pub use photo::PhotoEditor;
 pub use sheets::{CellEdge, CellSpan, CellView, SheetAxes, SheetChart, SheetInfo, SheetPicture, SheetStats};
+pub use slides::SlideBox;
 pub use word::{WordCaret, WordPageSetup, WordParagraph};
 #[cfg(test)]
 mod tests;
@@ -196,6 +197,12 @@ pub fn file_thumbnail(path: String, max_side: u32) -> Result<RenderedImage, Mobi
         return Err(MobileError::Render(e));
     }
     Ok(RenderedImage { width: out.width, height: out.height, rgba: out.rgba.to_vec() })
+}
+
+/// Write a new presentation (one title slide) to absolute path `path`.
+#[uniffi::export]
+pub fn create_presentation(path: String) -> Result<(), MobileError> {
+    slides::create(&path)
 }
 
 /// A digital ID file's certificate, as the app lists the IDs it can sign with.
@@ -967,6 +974,25 @@ impl MobileSession {
     /// Word document `doc`'s margins and columns (`None` for any other document).
     pub fn word_page_setup(&self, doc: u64) -> Option<WordPageSetup> {
         self.office(doc).and_then(|d| d.as_word().map(|w| w.page_setup()))
+    }
+
+    /// The shapes on slide `page` of presentation `doc`, for editing.
+    pub fn slide_boxes(&self, doc: u64, page: u32) -> Result<Vec<SlideBox>, MobileError> {
+        let d = self.office(doc).ok_or(MobileError::NoDocument(doc))?;
+        d.as_slides().ok_or(MobileError::NoDocument(doc))?.boxes(page)
+    }
+
+    /// Change presentation `doc`: `text.set`, `format`, `shape.add`, `shape.delete`, `shape.move`,
+    /// `slide.add`, `slide.duplicate`, `slide.delete`, `slide.move`, `undo`, `redo`, with JSON
+    /// `params_json`. Its JSON result.
+    pub fn slide_command(&self, doc: u64, command: String, params_json: String) -> Result<String, MobileError> {
+        let params = if params_json.trim().is_empty() {
+            serde_json::json!({})
+        } else {
+            serde_json::from_str(&params_json).map_err(|e| MobileError::Command(format!("`{command}`: the arguments are not valid JSON: {e}")))?
+        };
+        let d = self.office(doc).ok_or(MobileError::NoDocument(doc))?;
+        d.as_slides().ok_or(MobileError::NoDocument(doc))?.command(&command, &params).map(|v| v.to_string())
     }
 
     /// Where Word document `doc`'s caret is, and its selection.

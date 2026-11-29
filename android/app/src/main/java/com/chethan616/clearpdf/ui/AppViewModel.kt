@@ -260,7 +260,7 @@ class AppViewModel(app: Application, private val saved: SavedStateHandle) : Andr
             // a file left in Reading Mode reopens in it, unless it was opened for a tool
             readingMode = recent?.reading == true && pendingTool == null
             document = doc
-            if (doc.info.name == editOnOpen) startWordEdit(doc)
+            if (doc.info.name == editOnOpen) { if (doc.isSlides) startSlideEdit(doc) else startWordEdit(doc) }
             editOnOpen = null
             if (doc.info.signed) announceSignatures(doc)
             // a PowerPoint 97-2003 file shows its slides' text: say so, once, as it opens
@@ -2815,17 +2815,19 @@ class AppViewModel(app: Application, private val saved: SavedStateHandle) : Andr
         viewModelScope.launch {
             runCatching {
                 val stamp = java.text.SimpleDateFormat("yyyy-MM-dd HH.mm.ss", java.util.Locale.US).format(java.util.Date())
-                val title = text(if (ext == "xlsx") R.string.new_sheet_name else R.string.new_word_name)
+                val title = text(when (ext) { "xlsx" -> R.string.new_sheet_name; "pptx" -> R.string.new_slides_name; else -> R.string.new_word_name })
                 val name = DocumentFiles.safeName("$title $stamp.$ext")
                 val uri = withContext(Dispatchers.IO) {
                     val out = tempFile(ext)
-                    getApplication<android.app.Application>().assets.open("blank/blank.$ext").use { input ->
+                    // a presentation is written by its engine; Word and Excel start from a blank file
+                    if (ext == "pptx") com.chethan616.clearpdf.core.createPresentation(out.absolutePath)
+                    else getApplication<android.app.Application>().assets.open("blank/blank.$ext").use { input ->
                         out.outputStream().use { input.copyTo(it) }
                     }
                     files.saveToDownloads(out, name, com.chethan616.clearpdf.engine.DocumentTypes.mimeOf(name)).also { out.delete() }
                 }
                 tell(text(R.string.msg_saved_downloads, name))
-                if (ext == "docx") editOnOpen = name
+                if (ext != "xlsx") editOnOpen = name
                 open(uri)
             }.onFailure { tell(it.userMessage) }
         }
@@ -3009,6 +3011,140 @@ class AppViewModel(app: Application, private val saved: SavedStateHandle) : Andr
         val eng = engine ?: return
         wordCaret = runCatching { eng.command { wordCaret(doc.id) } }.getOrNull()
         wordFormat = runCatching { org.json.JSONObject(eng.command { wordCommand(doc.id, "format.state", "") }) }.getOrDefault(org.json.JSONObject())
+    }
+
+    // ---- Presentation editing ------------------------------------------------------------------
+
+    /** The presentation being edited, if one is. */
+    var slideEditing by mutableStateOf<OpenDocument?>(null)
+
+    /** The slide whose boxes are at hand, and the boxes. */
+    var slideIndex by mutableStateOf(0)
+    var slideBoxes by mutableStateOf<List<com.chethan616.clearpdf.core.SlideBox>>(emptyList())
+
+    /** The chosen box, whether it is being typed in, and its text as typed. */
+    var slidePicked by mutableStateOf<UInt?>(null)
+    var slideTyping by mutableStateOf(false)
+    var slideDraft by mutableStateOf("")
+
+    fun startSlideEdit(doc: OpenDocument) {
+        doc.info.readOnlyReason?.let { tell(it); return }
+        slideEditing = doc
+        slidePicked = null
+        slideTyping = false
+        slideBoxes = emptyList()
+        doc.selection.clear()
+        doc.controller.barsVisible = true
+        loadSlide(doc, doc.viewer.currentPage)
+    }
+
+    fun stopSlideEdit() {
+        val doc = slideEditing ?: return
+        wordJob {
+            commitSlideText(doc)
+            slideEditing = null
+            slidePicked = null
+            save(doc, quiet = true)
+        }
+    }
+
+    fun loadSlide(doc: OpenDocument, index: Int) = wordJob { eng ->
+        if (slidePicked != null) return@wordJob
+        slideBoxes = eng.command { slideBoxes(doc.id, index.toUInt()) }
+        slideIndex = index
+    }
+
+    private suspend fun sendSlide(doc: OpenDocument, command: String, params: Map<String, Any?>): org.json.JSONObject? {
+        val eng = engine ?: return null
+        val out = eng.command { slideCommand(doc.id, command, Engine.toJson(params).toString()) }
+        refresh(doc)
+        return runCatching { org.json.JSONObject(out) }.getOrNull()
+    }
+
+    private suspend fun reloadSlide(doc: OpenDocument) {
+        val eng = engine ?: return
+        slideIndex = slideIndex.coerceIn(0, maxOf(doc.info.pages.size - 1, 0))
+        slideBoxes = eng.command { slideBoxes(doc.id, slideIndex.toUInt()) }
+        if (slideBoxes.none { it.id == slidePicked }) slidePicked = null
+    }
+
+    /** What is typed goes into its box. */
+    private suspend fun commitSlideText(doc: OpenDocument) {
+        if (!slideTyping) return
+        slideTyping = false
+        val box = slideBoxes.firstOrNull { it.id == slidePicked } ?: return
+        if (slideDraft == box.text) return
+        sendSlide(doc, "text.set", mapOf("slide" to slideIndex, "shape" to box.id.toLong(), "text" to slideDraft))
+        reloadSlide(doc)
+    }
+
+    /** A tap on a slide: a box is chosen; tapped again (or empty), it is typed in. */
+    fun slideTap(doc: OpenDocument, at: com.chethan616.clearpdf.ui.viewer.PagePoint) = wordJob { eng ->
+        commitSlideText(doc)
+        if (at.page != slideIndex) {
+            slidePicked = null
+            slideBoxes = eng.command { slideBoxes(doc.id, at.page.toUInt()) }
+            slideIndex = at.page
+        }
+        val hit = slideBoxes.lastOrNull { at.x >= it.x0 && at.x <= it.x1 && at.y >= it.y0 && at.y <= it.y1 }
+        val again = hit != null && hit.id == slidePicked
+        slidePicked = hit?.id
+        if (hit != null && hit.editable && (again || hit.text.isEmpty())) {
+            slideDraft = hit.text
+            slideTyping = true
+        }
+    }
+
+    /** A deck or slide command; `slide` (and `after`) are the slide at hand. */
+    fun slideRun(doc: OpenDocument, command: String, params: Map<String, Any?> = emptyMap()) = wordJob {
+        commitSlideText(doc)
+        // nothing chosen: the slide on screen is the one meant
+        if (slidePicked == null) slideIndex = doc.viewer.currentPage
+        val all = HashMap<String, Any?>(params)
+        all["slide"] = slideIndex
+        all["after"] = slideIndex
+        (all.remove("step") as? Int)?.let { step -> all["to"] = (slideIndex + step).coerceIn(0, doc.info.pages.size - 1) }
+        val out = sendSlide(doc, command, all)
+        slidePicked = null
+        if (out != null && out.has("slide")) {
+            slideIndex = out.getInt("slide")
+            doc.viewer.goToPage(slideIndex)
+        }
+        reloadSlide(doc)
+        if (out != null && out.has("shape")) {
+            slidePicked = out.getLong("shape").toUInt()
+            slideDraft = ""
+            slideTyping = true
+        }
+    }
+
+    /** A command on the chosen box. */
+    fun slideShape(doc: OpenDocument, command: String, params: Map<String, Any?> = emptyMap()) = wordJob {
+        commitSlideText(doc)
+        val id = slidePicked ?: return@wordJob tell(text(R.string.slide_choose_first))
+        sendSlide(doc, command, params + mapOf("slide" to slideIndex, "shape" to id.toLong()))
+        reloadSlide(doc)
+    }
+
+    /** Format the chosen box; [params] sees how it looks now. */
+    fun slideFormat(doc: OpenDocument, params: (com.chethan616.clearpdf.core.SlideBox) -> Map<String, Any?>) = wordJob {
+        val typing = slideTyping
+        commitSlideText(doc)
+        val box = slideBoxes.firstOrNull { it.id == slidePicked } ?: return@wordJob tell(text(R.string.slide_choose_first))
+        sendSlide(doc, "format", params(box) + mapOf("slide" to slideIndex, "shape" to box.id.toLong()))
+        reloadSlide(doc)
+        val now = slideBoxes.firstOrNull { it.id == slidePicked }
+        if (typing && now != null) {
+            slideDraft = now.text
+            slideTyping = true
+        }
+    }
+
+    /** What is typed goes in and is saved, then [then] uses the presentation. */
+    fun slideFlush(doc: OpenDocument, then: () -> Unit) = wordJob {
+        commitSlideText(doc)
+        save(doc, quiet = true)
+        then()
     }
 
     /** A presentation shown full screen, slide by slide. */

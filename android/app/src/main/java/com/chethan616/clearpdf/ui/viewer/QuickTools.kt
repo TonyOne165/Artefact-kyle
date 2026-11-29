@@ -124,7 +124,7 @@ enum class QuickTool(
         val WORD = listOf(Edit, ReadAloud, ExportPdf, SaveAs, Print)
 
         /** A presentation's bar: a full-screen show first. */
-        val SLIDES = listOf(Present, ReadAloud, ExportPdf, SaveAs, Print)
+        val SLIDES = listOf(Edit, Present, ReadAloud, ExportPdf, SaveAs, Print)
 
         /** The bar for [kind]: an office document's own tools, else the PDF bar as arranged. */
         fun barFor(kind: ToolDocKind, arranged: List<QuickTool>): List<QuickTool> = when (kind) {
@@ -239,7 +239,11 @@ fun AppViewModel.runQuickTool(doc: OpenDocument, tool: QuickTool) {
     }
     when (tool) {
         // a Word document is edited by its own engine: typing and formatting, not PDF editing
-        QuickTool.Edit -> if (doc.isOffice) startWordEdit(doc) else enterTool(doc, ViewerTool.Edit)
+        QuickTool.Edit -> when {
+            doc.isSlides -> startSlideEdit(doc)
+            doc.isOffice -> startWordEdit(doc)
+            else -> enterTool(doc, ViewerTool.Edit)
+        }
         QuickTool.Comment -> enterTool(doc, ViewerTool.Comment)
         QuickTool.Highlight -> enterTool(doc, ViewerTool.Markup)
         QuickTool.Draw -> enterTool(doc, ViewerTool.Draw)

@@ -145,13 +145,16 @@ fun ViewerScreen(vm: AppViewModel, doc: OpenDocument) {
     // keyed on the document too: one opened over another (Create, Combine) has a fresh page view
     // editing a Word document: the ribbon above the pages, the keyboard below them
     val wordEditing = vm.wordEditing == doc
+    val slideEditing = vm.slideEditing == doc
+    // either one puts its ribbon at the top
+    val officeEditing = wordEditing || slideEditing
     val ribbonPx = with(density) { WordRibbonHeight.toPx() }
-    val keyboardPx = if (wordEditing) WindowInsets.ime.getBottom(density).toFloat() else 0f
-    LaunchedEffect(doc, statusPx, navPx, ctl.tool, vm.readingMode, bottomPx, vm.barsOverPage, wordEditing, keyboardPx) {
+    val keyboardPx = if (officeEditing) WindowInsets.ime.getBottom(density).toFloat() else 0f
+    LaunchedEffect(doc, statusPx, navPx, ctl.tool, vm.readingMode, bottomPx, vm.barsOverPage, officeEditing, keyboardPx) {
         // Keep the page viewport fixed while Find replaces the top bar. Releasing the bottom-bar
         // space here shifts every page at the same time as the search pill animates.
         val bottomShown = !vm.readingMode
-        if (wordEditing) {
+        if (officeEditing) {
             doc.viewer.setPadding(top = statusPx + ribbonPx, bottom = maxOf(keyboardPx, navPx))
         } else if (vm.barsOverPage) {
             // over the page: it runs from the top of the screen, under the camera, and on under the
@@ -232,7 +235,7 @@ fun ViewerScreen(vm: AppViewModel, doc: OpenDocument) {
     LaunchedEffect(ctl.nightMode) { com.chethan616.clearpdf.ui.glass.BackdropTurns.bump(ctl.nightMode) }
 
     // Back leaves Word editing (saving), not the document
-    BackHandler(enabled = wordEditing) { vm.stopWordEdit() }
+    BackHandler(enabled = officeEditing) { if (slideEditing) vm.stopSlideEdit() else vm.stopWordEdit() }
 
     BackHandler(enabled = ctl.searching || ctl.tool != ViewerTool.None || selection.selection != null) {
         when {
@@ -271,6 +274,7 @@ fun ViewerScreen(vm: AppViewModel, doc: OpenDocument) {
             onTap = { p, at ->
                 when {
                     vm.wordEditing == doc && at != null -> vm.wordTap(doc, at)
+                    vm.slideEditing == doc && at != null -> vm.slideTap(doc, at)
                     selection.selection != null -> selection.clear()
                     ctl.tool == ViewerTool.Edit -> vm.editTap(doc, at)
                     vm.tapField(doc, at) -> Unit
@@ -313,6 +317,7 @@ fun ViewerScreen(vm: AppViewModel, doc: OpenDocument) {
                 vm.selectedComment?.takeIf { it.first === doc }?.second?.let { drawCommentSelection(doc, it) }
                 vm.readAloud?.let { drawReadAloud(doc, it) }
                 if (vm.wordEditing == doc) drawWordMargins(vm, doc)
+                if (vm.slideEditing == doc) drawSlideBoxes(vm, doc)
                 drawSearchHits(doc)
                 drawSelection(doc)
                 drawLinkFlash(doc)
@@ -379,7 +384,7 @@ fun ViewerScreen(vm: AppViewModel, doc: OpenDocument) {
             nameChip = false
         }
         androidx.compose.animation.AnimatedVisibility(
-            nameChip && ctl.tool == ViewerTool.None && !wordEditing,
+            nameChip && ctl.tool == ViewerTool.None && !officeEditing,
             modifier = Modifier.align(Alignment.TopCenter).padding(top = with(density) { (statusPx + topPx).toDp() } + 10.dp),
             enter = androidx.compose.animation.fadeIn(), exit = androidx.compose.animation.fadeOut(),
         ) {
@@ -397,11 +402,11 @@ fun ViewerScreen(vm: AppViewModel, doc: OpenDocument) {
         }
 
         // The bars.
-        if (wordEditing) Column(
+        if (officeEditing) Column(
             Modifier.fillMaxWidth().align(Alignment.TopCenter).background(if (c.dark) Color(0xFF1F1F23) else Color(0xFFF7F7F9)),
         ) {
             Spacer(Modifier.fillMaxWidth().height(with(density) { statusPx.toDp() }))
-            Box(barSides) { WordEditDock(vm, doc) }
+            Box(barSides) { if (slideEditing) SlideEditDock(vm, doc) else WordEditDock(vm, doc) }
         } else Column(Modifier.fillMaxWidth().align(Alignment.TopCenter)) {
             // the pages run up under the camera and the glass row: no band of their own up there
             Spacer(Modifier.fillMaxWidth().height(with(density) { statusPx.toDp() }))
@@ -494,11 +499,11 @@ fun ViewerScreen(vm: AppViewModel, doc: OpenDocument) {
         }
         // the Read Aloud player takes the bottom bar's place
         // while typing on the page, the bar (with its formatting) rides above the keyboard
-        if (vm.readAloud == null && vm.fieldActions == null) Column(Modifier.fillMaxWidth().align(Alignment.BottomCenter).then(if (vm.editing != null || vm.wordEditing == doc) Modifier.imePadding() else Modifier)) {
+        if (vm.readAloud == null && vm.fieldActions == null) Column(Modifier.fillMaxWidth().align(Alignment.BottomCenter).then(if (vm.editing != null || officeEditing) Modifier.imePadding() else Modifier)) {
             vm.success?.let { SuccessBannerView(it, onClose = { vm.success = null }) }
             GlassBars(ctl.barsVisible && !ctl.searching && !vm.readingMode, fromTop = false) {
                 Column(barSides) {
-                    if (vm.wordEditing == doc) {
+                    if (officeEditing) {
                         // the ribbon is at the top
                     } else if (ctl.tool == ViewerTool.None) {
                         // one layout for the dock, the header's rows and More: no tool in two places
@@ -529,6 +534,7 @@ fun ViewerScreen(vm: AppViewModel, doc: OpenDocument) {
 
         // Word editing: the caret and selection over the pages, and the keyboard's field
         if (vm.wordEditing == doc) WordEditLayer(vm, doc)
+        if (vm.slideEditing == doc) SlideEditLayer(vm, doc)
 
         // Text selection's menu, and the glass lens over the text while a handle is dragged.
         selection.selection?.let { sel ->

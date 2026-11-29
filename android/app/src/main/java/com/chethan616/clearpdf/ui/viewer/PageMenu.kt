@@ -91,7 +91,7 @@ fun PageMenuView(vm: AppViewModel, menu: PageMenu) {
             Spacer(Modifier.height(6.dp))
             if (doc.isOffice) {
                 // a Word document, slides or a sheet: its own tools, not the PDF ones
-                if (!doc.isSlides && !doc.isSheets) MenuRow(LucideIcons.FilePenLine, stringResource(R.string.word_edit)) { close(); vm.startWordEdit(doc) }
+                if (!doc.isSheets) MenuRow(LucideIcons.FilePenLine, stringResource(R.string.word_edit)) { close(); if (doc.isSlides) vm.startSlideEdit(doc) else vm.startWordEdit(doc) }
                 MenuRow(LucideIcons.Volume2, stringResource(R.string.common_tool_read_aloud)) { close(); vm.startReadAloud(doc) }
                 MenuRow(LucideIcons.FilePdf, stringResource(R.string.office_export_pdf)) { close(); vm.exportOffice(doc, "pdf") }
             } else {

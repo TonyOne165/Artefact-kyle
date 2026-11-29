@@ -57,6 +57,11 @@ pub(crate) trait OfficeDoc: Send + Sync {
         None
     }
 
+    /// A presentation, whose shapes and slides the app edits.
+    fn as_slides(&self) -> Option<&crate::slides::SlideDeck> {
+        None
+    }
+
     /// A workbook, whose sheets the app draws as a grid of its own.
     fn as_sheets(&self) -> Option<&crate::sheets::SheetBook> {
         None

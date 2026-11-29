@@ -1229,3 +1229,48 @@ fn the_spreadsheet_ribbons_commands_run() {
     s.sheet_command(id, 1, span(0, 0, 0, 0), "home.deleteSheet".into(), String::new()).unwrap();
     assert_eq!(s.sheets(id).unwrap().len(), 1);
 }
+
+#[test]
+fn a_presentation_is_created_edited_and_saved() {
+    let path = scratch().join("New.pptx").to_string_lossy().into_owned();
+    crate::create_presentation(path.clone()).unwrap();
+    let s = MobileSession::new();
+    let info = s.open(path.clone(), None).unwrap();
+    assert_eq!((info.kind, info.pages.len()), (DocumentKind::Slides, 1));
+    assert!(info.read_only_reason.is_none() && !info.dirty);
+    let id = info.id;
+    let run = |command: &str, params: String| s.slide_command(id, command.into(), params).unwrap_or_else(|e| panic!("{command}: {e}"));
+    let title = s.slide_boxes(id, 0).unwrap().into_iter().find(|b| b.placeholder == "title").expect("a title placeholder");
+    assert!(title.editable && title.text.is_empty() && title.x1 > title.x0);
+    let shape = title.id;
+    run("text.set", format!(r#"{{"slide":0,"shape":{shape},"text":"My talk"}}"#));
+    run("format", format!(r##"{{"slide":0,"shape":{shape},"bold":true,"size":40,"color":"#C00000","align":"r"}}"##));
+    let now = s.slide_boxes(id, 0).unwrap().into_iter().find(|b| b.id == shape).unwrap();
+    assert_eq!((now.text.as_str(), now.bold, now.size, now.color, now.align.as_str()), ("My talk", true, 40.0, 0xC00000, "r"));
+    assert_eq!(s.find_in_page(id, 0, "talk".into(), false, false).unwrap().len(), 1);
+    let before = s.slide_boxes(id, 0).unwrap().len();
+    run("shape.add", r#"{"slide":0}"#.into());
+    let added = s.slide_boxes(id, 0).unwrap().pop().unwrap();
+    assert_eq!(s.slide_boxes(id, 0).unwrap().len(), before + 1);
+    run("shape.move", format!(r#"{{"slide":0,"shape":{},"dx":10}}"#, added.id));
+    assert!((s.slide_boxes(id, 0).unwrap().pop().unwrap().x0 - added.x0 - 10.0).abs() < 0.5);
+    run("shape.delete", format!(r#"{{"slide":0,"shape":{}}}"#, added.id));
+    run("slide.add", r#"{"after":0,"layout":"content"}"#.into());
+    run("slide.duplicate", r#"{"slide":0}"#.into());
+    run("slide.move", r#"{"slide":1,"to":2}"#.into());
+    assert_eq!(s.document(id).unwrap().pages.len(), 3);
+    run("slide.delete", r#"{"slide":1}"#.into());
+    run("undo", String::new());
+    assert_eq!(s.document(id).unwrap().pages.len(), 3);
+    run("redo", String::new());
+    assert_eq!(s.document(id).unwrap().pages.len(), 2);
+    assert!(s.document(id).unwrap().dirty);
+    s.save_office(id, path.clone()).unwrap();
+    assert!(!s.document(id).unwrap().dirty);
+    let again = s.open(path, None).unwrap();
+    assert_eq!(again.pages.len(), 2);
+    assert_eq!(s.find_in_page(again.id, 0, "talk".into(), false, false).unwrap().len(), 1);
+    let pdf = scratch().join("New.pdf");
+    s.export_office(again.id, "pdf".into(), pdf.to_string_lossy().into_owned()).unwrap();
+    assert!(std::fs::read(pdf).unwrap().starts_with(b"%PDF"));
+}

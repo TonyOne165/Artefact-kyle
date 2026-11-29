@@ -1848,4 +1848,12 @@
     <string name="word_margins_wide">Wide margins</string>
     <string name="word_size_a4">A4 paper</string>
     <string name="word_size_letter">Letter paper</string>
+    <string name="word_tab_home">Home</string>
+    <string name="word_tab_layout">Layout</string>
+    <string name="word_group_table">Table</string>
+    <string name="word_group_cells">Cells</string>
+    <string name="word_group_page">Page</string>
+    <string name="word_orientation">Orientation</string>
+    <string name="word_margins">Margins</string>
+    <string name="word_paper">Paper</string>
 </resources>

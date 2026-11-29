@@ -295,6 +295,11 @@ android {
             applicationIdSuffix = ".debug"
             // the pseudo-languages (English with accents, mirrored text) show any text not yet in strings.xml
             isPseudoLocalesEnabled = true
+            // this fork's test APK is the one CI builds: optimised like a release, since a
+            // debuggable build runs Compose several times slower
+            isDebuggable = false
+            isMinifyEnabled = true
+            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
         }
         release {
             isMinifyEnabled = true

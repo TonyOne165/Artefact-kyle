@@ -1830,4 +1830,12 @@
     <string name="word_margins_wide">Márgenes anchos</string>
     <string name="word_size_a4">Papel A4</string>
     <string name="word_size_letter">Papel Carta</string>
+    <string name="word_tab_home">Inicio</string>
+    <string name="word_tab_layout">Diseño</string>
+    <string name="word_group_table">Tabla</string>
+    <string name="word_group_cells">Celdas</string>
+    <string name="word_group_page">Página</string>
+    <string name="word_orientation">Orientación</string>
+    <string name="word_margins">Márgenes</string>
+    <string name="word_paper">Tamaño</string>
 </resources>

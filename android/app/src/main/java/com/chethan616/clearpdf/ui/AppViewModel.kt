@@ -259,6 +259,8 @@ class AppViewModel(app: Application, private val saved: SavedStateHandle) : Andr
             // a file left in Reading Mode reopens in it, unless it was opened for a tool
             readingMode = recent?.reading == true && pendingTool == null
             document = doc
+            if (doc.info.name == editOnOpen) startWordEdit(doc)
+            editOnOpen = null
             if (doc.info.signed) announceSignatures(doc)
             // a PowerPoint 97-2003 file shows its slides' text: say so, once, as it opens
             if (doc.info.name.substringAfterLast('.').lowercase() in setOf("ppt", "pps", "pot")) tell(text(R.string.msg_ppt_text_only))
@@ -2804,6 +2806,9 @@ class AppViewModel(app: Application, private val saved: SavedStateHandle) : Andr
 
     // ---- New office documents ------------------------------------------------------------------
 
+    /** The new Word document to start editing as soon as it opens. */
+    private var editOnOpen: String? = null
+
     /** A blank Word document or workbook ([ext]: docx or xlsx), saved in Downloads and opened. */
     fun newOfficeDocument(ext: String) {
         viewModelScope.launch {
@@ -2819,6 +2824,7 @@ class AppViewModel(app: Application, private val saved: SavedStateHandle) : Andr
                     files.saveToDownloads(out, name, com.chethan616.clearpdf.engine.DocumentTypes.mimeOf(name)).also { out.delete() }
                 }
                 tell(text(R.string.msg_saved_downloads, name))
+                if (ext == "docx") editOnOpen = name
                 open(uri)
             }.onFailure { tell(it.userMessage) }
         }

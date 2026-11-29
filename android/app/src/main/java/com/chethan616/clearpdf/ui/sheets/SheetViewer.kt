@@ -772,6 +772,13 @@ fun SheetViewer(vm: AppViewModel, doc: OpenDocument) {
             }
         },
         picture = { if (grid.selected == null) vm.tell(chooseFirst) else gallery.launch("image/*") },
+        sign = { saved ->
+            val cell = grid.selected
+            if (cell == null) vm.tell(chooseFirst) else {
+                val sheet = grid.current
+                vm.signOffice(saved) { file -> vm.sheetSign(doc, sheet, cell, file) { after() } }
+            }
+        },
         functions = { if (grid.selected == null) vm.tell(chooseFirst) else choosingFunction = true },
         newSheet = {
             val count = grid.sheets.size

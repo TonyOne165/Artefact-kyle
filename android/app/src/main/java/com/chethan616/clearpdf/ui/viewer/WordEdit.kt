@@ -73,7 +73,6 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import com.chethan616.clearpdf.R
 import com.chethan616.clearpdf.ui.AppViewModel
 import com.chethan616.clearpdf.ui.LucideIcons
@@ -253,7 +252,6 @@ private fun HomeTab(vm: AppViewModel, doc: OpenDocument, picker: RibbonPicker?, 
         RibbonKey(LucideIcons.TextColor, R.string.word_text_color, on = picker == RibbonPicker.TextColor) { pick(if (picker == RibbonPicker.TextColor) null else RibbonPicker.TextColor) }
         RibbonKey(LucideIcons.Highlighter, R.string.word_highlight, on = picker == RibbonPicker.Highlight) { pick(if (picker == RibbonPicker.Highlight) null else RibbonPicker.Highlight) }
         RibbonKey(LucideIcons.ClearFormat, R.string.word_clear_format) { run("format.clear") }
-        RibbonSignature()
     }
     when (picker) {
         RibbonPicker.TextColor -> RibbonRow {
@@ -317,6 +315,10 @@ private fun FileTab(vm: AppViewModel, doc: OpenDocument) {
 @Composable
 private fun InsertTab(vm: AppViewModel, doc: OpenDocument) {
     fun insert(command: String, params: Map<String, Any?> = emptyMap()) = vm.wordInsert(doc, command, params)
+    RibbonGroup(R.string.sign_group) {
+        RibbonChip(R.string.sign_draw) { vm.signOffice(false) { vm.signAtNextTap(it) } }
+        RibbonChip(R.string.sign_saved) { vm.signOffice(true) { vm.signAtNextTap(it) } }
+    }
     RibbonGroup(R.string.word_group_table) {
         RibbonChip(R.string.word_table_2) { insert("insert.table", mapOf("rows" to 2, "cols" to 2)) }
         RibbonChip(R.string.word_table_3) { insert("insert.table", mapOf("rows" to 3, "cols" to 3)) }
@@ -327,8 +329,7 @@ private fun InsertTab(vm: AppViewModel, doc: OpenDocument) {
         RibbonChip(R.string.word_column_right) { insert("table.insertColumnRight") }
         RibbonChip(R.string.word_delete_row) { insert("table.deleteRow") }
         RibbonChip(R.string.word_delete_column) { insert("table.deleteColumn") }
-    }
-    RibbonGroup(R.string.word_group_page) {
+        RibbonDivider()
         RibbonChip(R.string.word_page_break) { insert("insert.pageBreak") }
         RibbonChip(R.string.word_page_number) { insert("insert.pageNumber", mapOf("position" to "bottom", "align" to "center")) }
     }
@@ -458,16 +459,6 @@ internal fun RibbonHeader(
         }
         trailing()
     }
-}
-
-/** The owner's signature, in a handwritten face, at the end of the row with the letter colour's A. */
-@Composable
-internal fun RibbonSignature() {
-    Text(
-        stringResource(R.string.ribbon_signature),
-        style = TextStyle(fontFamily = androidx.compose.ui.text.font.FontFamily.Cursive, fontWeight = FontWeight.Bold, fontSize = 22.sp),
-        color = clear.ink, maxLines = 1, modifier = Modifier.padding(start = 16.dp, end = 8.dp),
-    )
 }
 
 /** One line of the ribbon; what doesn't fit scrolls sideways. */

@@ -1318,3 +1318,42 @@ fn a_presentation_takes_designs_shapes_and_pictures() {
     assert!(boxes.iter().any(|b| !b.editable), "the picture is kept");
     assert!(s.render_page(again.id, 0, 0.3, None).is_ok());
 }
+
+/// A small white PNG written to `name` in a fresh folder: its path and bytes.
+fn small_png(name: &str) -> (String, Vec<u8>) {
+    let mut bytes = Vec::new();
+    {
+        let mut encoder = png::Encoder::new(&mut bytes, 4, 2);
+        encoder.set_color(png::ColorType::Rgba);
+        encoder.set_depth(png::BitDepth::Eight);
+        encoder.write_header().unwrap().write_image_data(&[255; 32]).unwrap();
+    }
+    let path = scratch().join(name);
+    std::fs::write(&path, &bytes).unwrap();
+    (path.to_string_lossy().into_owned(), bytes)
+}
+
+#[test]
+fn a_signature_picture_goes_into_word_sheets_and_slides() {
+    let s = MobileSession::new();
+    let (png_path, bytes) = small_png("sign.png");
+
+    let word = s.open(word_file("Signed below.", "Sign.docx"), None).unwrap().id;
+    let data = gridcraft_engine::io::base64_encode(&bytes);
+    s.word_command(word, "insert.picture".into(), json!({"data": data, "width": 115}).to_string()).unwrap();
+    assert!(s.document(word).unwrap().dirty);
+
+    let book = s.open(book_file("Name\n", "Sign.csv.xlsx"), None).unwrap().id;
+    let area = CellSpan { row0: 2, col0: 1, row1: 2, col1: 1 };
+    let params = json!({"path": png_path, "mime": "image/png", "width": 160, "height": 80}).to_string();
+    s.sheet_command(book, 0, area, "insert.picture".into(), params).unwrap();
+    assert_eq!(s.sheet_pictures(book, 0).unwrap().len(), 1);
+
+    let deck_path = scratch().join("Sign.pptx").to_string_lossy().into_owned();
+    crate::create_presentation(deck_path.clone()).unwrap();
+    let deck = s.open(deck_path, None).unwrap().id;
+    let params = json!({"slide": 0, "path": png_path, "mime": "image/png", "width": 4, "height": 2, "x": 200, "y": 100, "boxWidth": 180});
+    s.slide_command(deck, "picture.add".into(), params.to_string()).unwrap();
+    let picture = s.slide_boxes(deck, 0).unwrap().pop().unwrap();
+    assert!((picture.x0 - 110.0).abs() < 0.5 && (picture.x1 - 290.0).abs() < 0.5, "{picture:?}");
+}

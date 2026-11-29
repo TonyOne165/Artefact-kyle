@@ -1995,4 +1995,9 @@
     <string name="slide_layout_comparison">Comparación</string>
     <string name="slide_new_short">Nueva</string>
     <string name="slide_font">Fuente ▾</string>
+    <string name="sign_group">Firma</string>
+    <string name="sign_draw">✍ Firmar</string>
+    <string name="sign_saved">Usar mi firma</string>
+    <string name="sign_tap_where">Toca donde quieras la firma</string>
+    <string name="sign_none_saved">Todavía no hay firma guardada: usa Firmar y deja activado «Guardar en el dispositivo»</string>
 </resources>

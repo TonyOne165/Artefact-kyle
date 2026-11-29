@@ -30,7 +30,6 @@ import com.chethan616.clearpdf.ui.viewer.RibbonDivider
 import com.chethan616.clearpdf.ui.viewer.RibbonGroup
 import com.chethan616.clearpdf.ui.viewer.RibbonKey
 import com.chethan616.clearpdf.ui.viewer.RibbonRow
-import com.chethan616.clearpdf.ui.viewer.RibbonSignature
 import com.chethan616.clearpdf.ui.viewer.Swatch
 
 /** The ribbon's height: the tabs and two rows of tools. */
@@ -59,6 +58,8 @@ internal class SheetActions(
     val run: (command: String, params: Map<String, Any?>, needsCell: Boolean) -> Unit,
     val newSheet: () -> Unit,
     val picture: () -> Unit,
+    /** Sign at the chosen cell, with the saved signature or a new one. */
+    val sign: (saved: Boolean) -> Unit,
     val functions: () -> Unit,
     val export: (format: String) -> Unit,
     val save: () -> Unit,
@@ -126,7 +127,6 @@ internal fun SheetRibbon(actions: SheetActions, canUndo: Boolean, canRedo: Boole
                     RibbonDivider()
                     RibbonKey(LucideIcons.Trash2, R.string.sheet_clear) { cells("edit.clearContents") }
                     RibbonKey(LucideIcons.ClearFormat, R.string.word_clear_format) { cells("edit.clearFormats") }
-                    RibbonSignature()
                 }
                 when (picker) {
                     SheetPicker.TextColor -> RibbonRow {
@@ -193,6 +193,8 @@ internal fun SheetRibbon(actions: SheetActions, canUndo: Boolean, canRedo: Boole
                 }
                 RibbonRow {
                     RibbonChip(R.string.office_picture) { actions.picture() }
+                    RibbonChip(R.string.sign_draw) { actions.sign(false) }
+                    RibbonChip(R.string.sign_saved) { actions.sign(true) }
                     RibbonDivider()
                     listOf(
                         R.string.sheet_chart_area to "area", R.string.sheet_chart_scatter to "scatter", R.string.sheet_chart_doughnut to "doughnut",

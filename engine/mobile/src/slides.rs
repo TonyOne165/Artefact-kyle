@@ -340,12 +340,14 @@ fn apply(pres: &mut Presentation, command: &str, params: &Value) -> Result<Value
             let media = pres.add_media(&format!("image.{ext}"), mime, data).ok_or_else(|| refused("the presentation can't grow"))?;
             let id = pres.alloc_id().ok_or_else(|| refused("the presentation can't grow"))?;
             let (w, h) = (pres.slide_size.width, pres.slide_size.height);
-            let scale = (w * 0.6 / pw).min(h * 0.6 / ph);
+            // a width asked for (a signature), else as large as fits in 60 % of the slide
+            let scale = number(params, "boxWidth").map_or_else(|| (w * 0.6 / pw).min(h * 0.6 / ph), |bw| (bw.max(8.0) / pw).min(h * 0.6 / ph));
+            let (cx, cy) = (number(params, "x").unwrap_or(w / 2.0), number(params, "y").unwrap_or(h / 2.0));
             let mut shape = Shape {
                 name: format!("Picture {id}"),
                 kind: ShapeKind::Picture { fill: PictureFill { media, ..Default::default() } },
                 geom: Geom::preset("rect"),
-                xfrm: Some(Xfrm::new((w - pw * scale) / 2.0, (h - ph * scale) / 2.0, pw * scale, ph * scale)),
+                xfrm: Some(Xfrm::new(cx - pw * scale / 2.0, cy - ph * scale / 2.0, pw * scale, ph * scale)),
                 ..Default::default()
             };
             shape.id.0 = id;

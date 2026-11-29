@@ -2013,5 +2013,10 @@
     <string name="slide_layout_comparison">Comparison</string>
     <string name="slide_new_short">New</string>
     <string name="slide_font">Font ▾</string>
-    <string name="ribbon_signature" translatable="false">Kyle Forbes</string>
+    <string name="owner_signature" translatable="false">Kyle Forbes</string>
+    <string name="sign_group">Signature</string>
+    <string name="sign_draw">✍ Sign</string>
+    <string name="sign_saved">Use my signature</string>
+    <string name="sign_tap_where">Tap where you want the signature</string>
+    <string name="sign_none_saved">No saved signature yet: use Sign and keep \"Save to device\" on</string>
 </resources>

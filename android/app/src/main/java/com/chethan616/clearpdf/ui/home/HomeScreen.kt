@@ -357,6 +357,19 @@ fun HomeScreen(vm: AppViewModel, desk: DeskState) {
     desk.naming?.let { id -> vm.notes.get(id)?.let { n -> NameSheet(vm, n) { desk.naming = null } } }
 }
 
+/** The owner's name in a handwritten face, beside the app's mark. */
+@Composable
+internal fun OwnerSignature() {
+    androidx.compose.material3.Text(
+        stringResource(R.string.owner_signature),
+        style = androidx.compose.ui.text.TextStyle(
+            fontFamily = androidx.compose.ui.text.font.FontFamily.Cursive,
+            fontWeight = androidx.compose.ui.text.font.FontWeight.Bold, fontSize = 34.sp,
+        ),
+        color = clear.hero, maxLines = 1, modifier = Modifier.padding(start = 10.dp),
+    )
+}
+
 /** The mark on the left, the four-dot menu on the right. */
 @Composable
 private fun DeskHeader(vm: AppViewModel) {
@@ -369,6 +382,7 @@ private fun DeskHeader(vm: AppViewModel) {
             colorFilter = ColorFilter.tint(c.hero),
             modifier = Modifier.height(50.dp).width(56.dp),
         )
+        OwnerSignature()
         Spacer(Modifier.weight(1f))
         HeaderGlassButton(
             onClick = { menu = true },

@@ -229,7 +229,13 @@ private fun SignBox(onClick: () -> Unit, content: @Composable androidx.compose.f
 }
 
 /** A signature or initials being made: for [doc] at [at] (placed once done), or just saved. */
-class SignaturePad(val initials: Boolean, val doc: OpenDocument?, val at: PagePoint?)
+class SignaturePad(
+    val initials: Boolean,
+    val doc: OpenDocument?,
+    val at: PagePoint?,
+    /** An office document's own way of taking the signature made (its picture file). */
+    val use: ((File) -> Unit)? = null,
+)
 
 /**
  * Making a signature or initials: draw it with a finger (Clear starts over) or take it from an

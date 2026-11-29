@@ -1402,6 +1402,10 @@ class AppViewModel(app: Application, private val saved: SavedStateHandle) : Andr
             val target = if (save) signatures.fileFor(pad.initials) else File(getApplication<Application>().cacheDir, "sign-${System.nanoTime()}.png")
             withContext(Dispatchers.IO) { target.outputStream().use { bitmap.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, it) } }
             signaturesChanged++
+            pad.use?.let { use ->
+                use(target)
+                return@launch
+            }
                 // placed where the page was tapped on a form: taps go back to filling its fields
                 fillElement = if (pad.at != null && (pad.doc?.info?.fields ?: 0u) != 0u) FillElement.Text
                     else if (pad.initials) FillElement.Initials else FillElement.Signature
@@ -1415,6 +1419,86 @@ class AppViewModel(app: Application, private val saved: SavedStateHandle) : Andr
             } else {
                 tell(text(if (pad.initials) R.string.msg_place_initials else R.string.msg_place_signature))
             }
+        }
+    }
+
+    // ---- Signing Word documents, presentations and workbooks ----------------------------------
+
+    /** A signature waiting for the tap that says where it goes. */
+    var pendingSignature: File? = null
+
+    /**
+     * Sign an office document: [saved] takes the signature kept on the device, else the pad opens
+     * (draw it, or take it from an image). [place] gets the picture.
+     */
+    fun signOffice(saved: Boolean, place: (File) -> Unit) {
+        if (!saved) {
+            signaturePad = com.chethan616.clearpdf.ui.viewer.SignaturePad(false, null, null, place)
+        } else if (signatures.signature.exists()) {
+            place(signatures.signature)
+        } else {
+            tell(text(R.string.sign_none_saved))
+        }
+    }
+
+    /** Hold [file] until the page is tapped. */
+    fun signAtNextTap(file: File) {
+        pendingSignature = file
+        tell(text(R.string.sign_tap_where))
+    }
+
+    /** A picture's width and height in pixels. */
+    private fun sizeOf(file: File): Pair<Int, Int> {
+        val bounds = android.graphics.BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        android.graphics.BitmapFactory.decodeFile(file.absolutePath, bounds)
+        return maxOf(bounds.outWidth, 1) to maxOf(bounds.outHeight, 1)
+    }
+
+    /** The signature at the tapped place of a Word document: on a line of its own. */
+    private fun wordSignAt(doc: OpenDocument, at: com.chethan616.clearpdf.ui.viewer.PagePoint, file: File) = wordJob { eng ->
+        commitWordPara(doc)
+        val para = eng.command { wordParagraphAt(doc.id, at.page.toUInt(), at.x, at.y) } ?: return@wordJob
+        val data = withContext(Dispatchers.IO) { android.util.Base64.encodeToString(file.readBytes(), android.util.Base64.NO_WRAP) }
+        val (w, h) = sizeOf(file)
+        // about 4 cm wide, and no taller than 3 cm
+        val width = minOf(115f, 85f * w / h)
+        try {
+            eng.command {
+                if (para.text.isNotEmpty()) {
+                    wordCommand(doc.id, "caret.right", "{}")
+                    wordCommand(doc.id, "text.newParagraph", "{}")
+                }
+                wordCommand(doc.id, "insert.picture", Engine.toJson(mapOf("data" to data, "width" to width)).toString())
+            }
+        } finally {
+            refresh(doc)
+            refreshWordCaret(doc)
+        }
+    }
+
+    /** The signature centred on the tapped point of a slide; it can be moved and resized after. */
+    private fun slideSignAt(doc: OpenDocument, at: com.chethan616.clearpdf.ui.viewer.PagePoint, file: File) = wordJob { eng ->
+        commitSlideText(doc)
+        slideIndex = at.page
+        val (w, h) = sizeOf(file)
+        val out = sendSlide(
+            doc, "picture.add",
+            mapOf("slide" to at.page, "path" to file.absolutePath, "mime" to "image/png", "width" to w, "height" to h, "x" to at.x, "y" to at.y, "boxWidth" to 180),
+        )
+        slideBoxes = eng.command { slideBoxes(doc.id, at.page.toUInt()) }
+        slidePicked = out?.takeIf { it.has("shape") }?.getLong("shape")?.toUInt()
+    }
+
+    /** The signature on sheet [sheet], its corner at the cell [area] starts with. */
+    fun sheetSign(doc: OpenDocument, sheet: Int, area: com.chethan616.clearpdf.core.CellSpan, file: File, done: () -> Unit) {
+        val eng = engine ?: return
+        viewModelScope.launch {
+            runCatching {
+                val (w, h) = sizeOf(file)
+                val params = Engine.toJson(mapOf("path" to file.absolutePath, "mime" to "image/png", "width" to 160, "height" to 160f * h / w)).toString()
+                eng.command { sheetCommand(doc.id, sheet.toUInt(), area, "insert.picture", params) }
+                refresh(doc)
+            }.onSuccess { done() }.onFailure { tell(it.userMessage) }
         }
     }
 
@@ -2887,6 +2971,7 @@ class AppViewModel(app: Application, private val saved: SavedStateHandle) : Andr
     /** Leave editing; the changes are saved with the document (as on closing it). */
     fun stopWordEdit() {
         val doc = wordEditing ?: return
+        pendingSignature = null
         wordJob {
             commitWordPara(doc)
             wordEditing = null
@@ -2988,12 +3073,22 @@ class AppViewModel(app: Application, private val saved: SavedStateHandle) : Andr
     }
 
     /** A tap on [doc]'s page while editing: the paragraph there opens (under the last one, a new one). */
-    fun wordTap(doc: OpenDocument, at: com.chethan616.clearpdf.ui.viewer.PagePoint) = wordJob { eng ->
+    fun wordTap(doc: OpenDocument, at: com.chethan616.clearpdf.ui.viewer.PagePoint) {
+        pendingSignature?.let { file ->
+            pendingSignature = null
+            wordSignAt(doc, at, file)
+            return
+        }
+        wordOpenAt(doc, at)
+    }
+
+    private fun wordOpenAt(doc: OpenDocument, at: com.chethan616.clearpdf.ui.viewer.PagePoint) = wordJob { eng ->
         // the paragraph open before goes in first, then the one tapped opens in its box
         commitWordPara(doc)
         val para = eng.command { wordParagraphAt(doc.id, at.page.toUInt(), at.x, at.y) } ?: return@wordJob
         refresh(doc)
-        showWordPara(doc, para)
+        // a line holding a picture is not typed over: the box would take the picture's place
+        if ('\uFFFC' in para.text) refreshWordCaret(doc) else showWordPara(doc, para)
     }
 
     /** A long press while editing: the word there is selected (to format or replace it). */
@@ -3045,6 +3140,7 @@ class AppViewModel(app: Application, private val saved: SavedStateHandle) : Andr
 
     fun stopSlideEdit() {
         val doc = slideEditing ?: return
+        pendingSignature = null
         wordJob {
             commitSlideText(doc)
             slideEditing = null
@@ -3132,7 +3228,16 @@ class AppViewModel(app: Application, private val saved: SavedStateHandle) : Andr
     }
 
     /** A tap on a slide: a box is chosen; tapped again (or empty), it is typed in. */
-    fun slideTap(doc: OpenDocument, at: com.chethan616.clearpdf.ui.viewer.PagePoint) = wordJob { eng ->
+    fun slideTap(doc: OpenDocument, at: com.chethan616.clearpdf.ui.viewer.PagePoint) {
+        pendingSignature?.let { file ->
+            pendingSignature = null
+            slideSignAt(doc, at, file)
+            return
+        }
+        slideSelectAt(doc, at)
+    }
+
+    private fun slideSelectAt(doc: OpenDocument, at: com.chethan616.clearpdf.ui.viewer.PagePoint) = wordJob { eng ->
         commitSlideText(doc)
         if (at.page != slideIndex) {
             slidePicked = null

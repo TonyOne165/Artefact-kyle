@@ -315,7 +315,7 @@ fun SlideEditDock(vm: AppViewModel, doc: OpenDocument) {
                     Box(
                         Modifier.height(36.dp).clickable { picker = if (picker == SlidePicker.Font) null else SlidePicker.Font }.padding(horizontal = 12.dp),
                         contentAlignment = Alignment.Center,
-                    ) { Text("Aa ▾", style = ClearType.BodyStrong, color = c.ink) }
+                    ) { Text(stringResource(R.string.slide_font), style = ClearType.BodyStrong, color = c.ink) }
                 }
                 when (picker) {
                     SlidePicker.TextColor -> RibbonRow { Colours { rgb -> picker = null; format { mapOf("color" to rgb) } } }

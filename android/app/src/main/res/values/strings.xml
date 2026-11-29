@@ -2012,4 +2012,5 @@
     <string name="slide_layout_two">Two contents</string>
     <string name="slide_layout_comparison">Comparison</string>
     <string name="slide_new_short">New</string>
+    <string name="slide_font">Font ▾</string>
 </resources>

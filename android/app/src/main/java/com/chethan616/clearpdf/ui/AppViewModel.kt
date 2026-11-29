@@ -2802,6 +2802,28 @@ class AppViewModel(app: Application, private val saved: SavedStateHandle) : Andr
         }
     }
 
+    // ---- New office documents ------------------------------------------------------------------
+
+    /** A blank Word document or workbook ([ext]: docx or xlsx), saved in Downloads and opened. */
+    fun newOfficeDocument(ext: String) {
+        viewModelScope.launch {
+            runCatching {
+                val stamp = java.text.SimpleDateFormat("yyyy-MM-dd HH.mm.ss", java.util.Locale.US).format(java.util.Date())
+                val title = text(if (ext == "xlsx") R.string.new_sheet_name else R.string.new_word_name)
+                val name = DocumentFiles.safeName("$title $stamp.$ext")
+                val uri = withContext(Dispatchers.IO) {
+                    val out = tempFile(ext)
+                    getApplication<android.app.Application>().assets.open("blank/blank.$ext").use { input ->
+                        out.outputStream().use { input.copyTo(it) }
+                    }
+                    files.saveToDownloads(out, name, com.chethan616.clearpdf.engine.DocumentTypes.mimeOf(name)).also { out.delete() }
+                }
+                tell(text(R.string.msg_saved_downloads, name))
+                open(uri)
+            }.onFailure { tell(it.userMessage) }
+        }
+    }
+
     // ---- Notes, lists and voice memos ----------------------------------------------------------
 
     val notes = com.chethan616.clearpdf.notes.Notes(app, viewModelScope)
@@ -2864,6 +2886,28 @@ class AppViewModel(app: Application, private val saved: SavedStateHandle) : Andr
             runCatching { eng.command { wordCommand(doc.id, command, json) } }
                 .onSuccess { refresh(doc); refreshWordCaret(doc) }
                 .onFailure { tell(it.userMessage) }
+        }
+    }
+
+    /**
+     * Run a command that adds something (a table, a page break): the open paragraph goes in first,
+     * and a selection is collapsed to its end so the new content doesn't replace it.
+     */
+    fun wordInsert(doc: OpenDocument, command: String, params: Map<String, Any?> = emptyMap(), after: String? = null) {
+        val eng = engine ?: return
+        viewModelScope.launch {
+            val untouched = wordPara?.let { it.text.isNotEmpty() && it.text == wordDraft } ?: false
+            commitWordPara(doc)
+            runCatching {
+                eng.command {
+                    // with a selection, Right only collapses it; an edited paragraph is collapsed already
+                    if (untouched) wordCommand(doc.id, "caret.right", "{}")
+                    wordCommand(doc.id, command, Engine.toJson(params).toString())
+                    if (after != null) wordCommand(doc.id, after, "{}")
+                }
+            }.onFailure { tell(it.userMessage) }
+            refresh(doc)
+            refreshWordCaret(doc)
         }
     }
 

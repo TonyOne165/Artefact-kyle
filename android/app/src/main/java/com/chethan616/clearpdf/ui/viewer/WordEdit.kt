@@ -1,5 +1,9 @@
 package com.chethan616.clearpdf.ui.viewer
 
+import com.chethan616.clearpdf.ui.theme.ClearType
+import com.chethan616.clearpdf.ui.glass.GlassDialog
+import androidx.compose.material3.Text
+import androidx.compose.foundation.clickable
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
@@ -84,7 +88,10 @@ fun WordEditLayer(vm: AppViewModel, doc: OpenDocument) {
     val v = doc.viewer
     val density = androidx.compose.ui.platform.LocalDensity.current
     val a = v.pageToScreen(para.page.toInt(), para.x0, para.y0)
-    val b = v.pageToScreen(para.page.toInt(), para.x1, para.y1)
+    // an empty paragraph has no width of its own: its box runs to the right margin
+    val pageWidth = doc.info.pages.getOrNull(para.page.toInt())?.width ?: para.x1
+    val right = if (para.text.isEmpty()) maxOf(para.x1, pageWidth - para.x0) else para.x1
+    val b = v.pageToScreen(para.page.toInt(), right, para.y1)
     val f = vm.wordFormat
     val points = f.optDouble("size", 11.0).toFloat().takeIf { it > 0f } ?: 11f
     val px = points * v.pixelsPerPoint(para.page.toInt())
@@ -128,6 +135,8 @@ fun WordEditLayer(vm: AppViewModel, doc: OpenDocument) {
 @Composable
 fun WordEditDock(vm: AppViewModel, doc: OpenDocument) {
     val f = vm.wordFormat
+    var menu by remember { mutableStateOf<WordMenu?>(null) }
+    menu?.let { WordMenuDialog(vm, doc, it) { menu = null } }
     Row(
         Modifier.fillMaxWidth().height(BottomBarHeight).padding(horizontal = 12.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -154,16 +163,105 @@ fun WordEditDock(vm: AppViewModel, doc: OpenDocument) {
                 EditKey(LucideIcons.Bold, stringResource(R.string.word_bold), on = f.optBoolean("bold")) { vm.wordRun(doc, "format.bold") }
                 EditKey(LucideIcons.Italic, stringResource(R.string.word_italic), on = f.optBoolean("italic")) { vm.wordRun(doc, "format.italic") }
                 EditKey(LucideIcons.Underline, stringResource(R.string.common_tool_underline), on = f.opt("underline").let { it != null && it != false && it != "none" && it != org.json.JSONObject.NULL }) { vm.wordRun(doc, "format.underline") }
+                EditKey(LucideIcons.Strikethrough, stringResource(R.string.word_strikethrough)) { vm.wordRun(doc, "format.strikethrough") }
+                EditKey(LucideIcons.Superscript, stringResource(R.string.word_superscript)) { vm.wordRun(doc, "format.superscript") }
+                EditKey(LucideIcons.Subscript, stringResource(R.string.word_subscript)) { vm.wordRun(doc, "format.subscript") }
+                EditKey(LucideIcons.AArrowDown, stringResource(R.string.word_font_smaller)) { vm.wordRun(doc, "format.shrinkFont") }
+                EditKey(LucideIcons.AArrowUp, stringResource(R.string.word_font_bigger)) { vm.wordRun(doc, "format.growFont") }
+                EditKey(LucideIcons.TextColor, stringResource(R.string.word_text_color)) { menu = WordMenu.Color }
+                EditKey(LucideIcons.Highlighter, stringResource(R.string.word_highlight)) { menu = WordMenu.Highlight }
+                EditKey(LucideIcons.ClearFormat, stringResource(R.string.word_clear_format)) { vm.wordRun(doc, "format.clear") }
                 EditKey(LucideIcons.List, stringResource(R.string.word_bullets)) { vm.wordRun(doc, "para.bullets") }
                 EditKey(LucideIcons.ListOrdered, stringResource(R.string.word_numbering)) { vm.wordRun(doc, "para.numbering") }
                 EditKey(LucideIcons.AlignLeft, stringResource(R.string.word_align_left)) { vm.wordRun(doc, "para.alignLeft") }
                 EditKey(LucideIcons.AlignCenter, stringResource(R.string.word_align_center)) { vm.wordRun(doc, "para.alignCenter") }
                 EditKey(LucideIcons.AlignRight, stringResource(R.string.word_align_right)) { vm.wordRun(doc, "para.alignRight") }
-                EditKey(LucideIcons.Heading, stringResource(R.string.word_heading)) { vm.wordRun(doc, "para.style", mapOf("style" to "Heading1")) }
+                EditKey(LucideIcons.AlignJustify, stringResource(R.string.word_justify)) { vm.wordRun(doc, "para.justify") }
+                EditKey(LucideIcons.IndentDecrease, stringResource(R.string.word_outdent)) { vm.wordRun(doc, "para.outdent") }
+                EditKey(LucideIcons.IndentIncrease, stringResource(R.string.word_indent)) { vm.wordRun(doc, "para.indent") }
+                EditKey(LucideIcons.LineSpacing, stringResource(R.string.word_line_spacing)) { menu = WordMenu.Spacing }
+                EditKey(LucideIcons.Heading, stringResource(R.string.word_heading)) { menu = WordMenu.Styles }
                 EditKey(LucideIcons.Type, stringResource(R.string.word_body_text)) { vm.wordRun(doc, "para.normal") }
+                EditKey(LucideIcons.InsertMenu, stringResource(R.string.word_insert)) { menu = WordMenu.Insert }
+                EditKey(LucideIcons.PageSetup, stringResource(R.string.word_page_setup)) { menu = WordMenu.Page }
             }
         }
     }
+}
+
+/** The dock's lists: what each opens is a dialog of choices. */
+private enum class WordMenu(val title: Int) {
+    Color(R.string.word_text_color),
+    Highlight(R.string.word_highlight),
+    Spacing(R.string.word_line_spacing),
+    Styles(R.string.word_heading),
+    Insert(R.string.word_insert),
+    Page(R.string.word_page_setup),
+}
+
+@Composable
+private fun WordMenuDialog(vm: AppViewModel, doc: OpenDocument, menu: WordMenu, close: () -> Unit) {
+    fun run(command: String, params: Map<String, Any?> = emptyMap()) {
+        close()
+        vm.wordRun(doc, command, params)
+    }
+    fun insert(command: String, params: Map<String, Any?> = emptyMap(), after: String? = null) {
+        close()
+        vm.wordInsert(doc, command, params, after)
+    }
+    GlassDialog(onDismiss = close, title = stringResource(menu.title), dismiss = stringResource(R.string.common_cancel)) {
+        when (menu) {
+            WordMenu.Color -> listOf(
+                R.string.word_color_auto to "auto", R.string.word_color_red to "C00000", R.string.word_color_orange to "ED7D31",
+                R.string.word_color_green to "00B050", R.string.word_color_blue to "0070C0", R.string.word_color_purple to "7030A0",
+                R.string.word_color_gray to "808080",
+            ).forEach { (name, rgb) -> MenuRow(name) { run("format.color", mapOf("color" to rgb)) } }
+            WordMenu.Highlight -> listOf(
+                R.string.word_color_none to "none", R.string.word_color_yellow to "yellow", R.string.word_color_green to "brightGreen",
+                R.string.word_color_turquoise to "turquoise", R.string.word_color_pink to "pink",
+            ).forEach { (name, color) -> MenuRow(name) { run("format.highlight", mapOf("color" to color)) } }
+            WordMenu.Spacing -> listOf(
+                R.string.word_spacing_1 to 1.0, R.string.word_spacing_115 to 1.15,
+                R.string.word_spacing_15 to 1.5, R.string.word_spacing_2 to 2.0,
+            ).forEach { (name, value) -> MenuRow(name) { run("para.lineSpacing", mapOf("value" to value)) } }
+            WordMenu.Styles -> {
+                MenuRow(R.string.word_heading_1) { run("para.heading1") }
+                MenuRow(R.string.word_heading_2) { run("para.heading2") }
+                MenuRow(R.string.word_heading_3) { run("para.heading3") }
+                MenuRow(R.string.word_body_text) { run("para.normal") }
+            }
+            WordMenu.Insert -> {
+                MenuRow(R.string.word_table_2) { insert("insert.table", mapOf("rows" to 2, "cols" to 2)) }
+                MenuRow(R.string.word_table_3) { insert("insert.table", mapOf("rows" to 3, "cols" to 3)) }
+                MenuRow(R.string.word_table_5) { insert("insert.table", mapOf("rows" to 5, "cols" to 4)) }
+                MenuRow(R.string.word_row_below) { insert("table.insertRowBelow") }
+                MenuRow(R.string.word_column_right) { insert("table.insertColumnRight") }
+                MenuRow(R.string.word_delete_row) { insert("table.deleteRow") }
+                MenuRow(R.string.word_delete_column) { insert("table.deleteColumn") }
+                MenuRow(R.string.word_page_break) { insert("insert.pageBreak") }
+                MenuRow(R.string.word_page_number) { insert("insert.pageNumber", mapOf("position" to "bottom", "align" to "center")) }
+            }
+            WordMenu.Page -> {
+                MenuRow(R.string.word_portrait) { run("layout.orientation", mapOf("value" to "portrait")) }
+                MenuRow(R.string.word_landscape) { run("layout.orientation", mapOf("value" to "landscape")) }
+                MenuRow(R.string.word_margins_normal) { run("layout.margins", mapOf("preset" to "normal")) }
+                MenuRow(R.string.word_margins_narrow) { run("layout.margins", mapOf("preset" to "narrow")) }
+                MenuRow(R.string.word_margins_wide) { run("layout.margins", mapOf("preset" to "wide")) }
+                MenuRow(R.string.word_size_a4) { run("layout.size", mapOf("name" to "A4")) }
+                MenuRow(R.string.word_size_letter) { run("layout.size", mapOf("name" to "Letter")) }
+            }
+        }
+    }
+}
+
+@Composable
+private fun MenuRow(name: Int, onClick: () -> Unit) {
+    Text(
+        stringResource(name),
+        style = ClearType.BodyStrong,
+        color = clear.ink,
+        modifier = Modifier.fillMaxWidth().clickable(onClick = onClick).padding(vertical = 13.dp),
+    )
 }
 
 /** One glyph of the dock: in the glass's ink, lit by a soft accent while its formatting is on. */

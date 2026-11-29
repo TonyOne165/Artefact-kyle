@@ -426,6 +426,8 @@ private fun BoxScope.Fan(vm: AppViewModel, desk: DeskState, open: Boolean, onBro
         f()
     }
     val items = listOf(
+        FanItem(LucideIcons.FilePenLine, stringResource(R.string.create_word), Candy.Sky, go { vm.newOfficeDocument("docx") }),
+        FanItem(LucideIcons.Sheet, stringResource(R.string.create_excel), Candy.Mint, go { vm.newOfficeDocument("xlsx") }),
         FanItem(LucideIcons.SquarePen, stringResource(R.string.create_note), Candy.Sky, go { vm.newNote(NoteKind.Text) }),
         FanItem(LucideIcons.ListChecks, stringResource(R.string.create_list), Candy.Mint, go { vm.newNote(NoteKind.List) }),
         FanItem(LucideIcons.Network, stringResource(R.string.create_mindmap), Candy.Grape, go { vm.newNote(NoteKind.Map) }),

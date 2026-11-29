@@ -1065,3 +1065,70 @@ Jam,2.5
     let both = s.sheet_stats(book.id, 0, CellSpan { row0: 1, col0: 0, row1: 4, col1: 1 }).unwrap();
     assert_eq!((both.filled, both.numbers), (7, 3));
 }
+
+/// A copy of one of the app's blank templates (`android/app/src/main/assets/blank`).
+fn template(ext: &str) -> String {
+    let source = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(format!("../../android/app/src/main/assets/blank/blank.{ext}"));
+    let path = scratch().join(format!("new.{ext}"));
+    std::fs::copy(source, &path).unwrap();
+    path.to_string_lossy().into_owned()
+}
+
+#[test]
+fn a_new_word_document_takes_typing_and_every_toolbar_command() {
+    let s = MobileSession::new();
+    let info = s.open(template("docx"), None).unwrap();
+    assert_eq!(info.kind, DocumentKind::Word);
+    assert_eq!(info.pages.len(), 1);
+    let id = info.id;
+    let run = |command: &str, params: &str| {
+        s.word_command(id, command.into(), params.into()).unwrap_or_else(|e| panic!("{command}: {e:?}"));
+    };
+    run("text.insert", r#"{"text":"Hello"}"#);
+    run("select.paragraph", "{}");
+    for command in ["format.strikethrough", "format.superscript", "format.subscript", "format.shrinkFont", "format.growFont", "format.clear"] {
+        run(command, "{}");
+    }
+    for color in ["auto", "C00000"] {
+        run("format.color", &format!(r#"{{"color":"{color}"}}"#));
+    }
+    for color in ["none", "yellow", "brightGreen", "turquoise", "pink"] {
+        run("format.highlight", &format!(r#"{{"color":"{color}"}}"#));
+    }
+    for command in ["para.justify", "para.indent", "para.outdent", "para.heading1", "para.heading2", "para.heading3", "para.normal"] {
+        run(command, "{}");
+    }
+    run("para.lineSpacing", r#"{"value":1.5}"#);
+    for value in ["landscape", "portrait"] {
+        run("layout.orientation", &format!(r#"{{"value":"{value}"}}"#));
+    }
+    for preset in ["normal", "narrow", "wide"] {
+        run("layout.margins", &format!(r#"{{"preset":"{preset}"}}"#));
+    }
+    for name in ["Letter", "A4"] {
+        run("layout.size", &format!(r#"{{"name":"{name}"}}"#));
+    }
+    run("caret.docEnd", "{}");
+    run("insert.pageNumber", r#"{"position":"bottom","align":"center"}"#);
+    run("insert.table", r#"{"rows":2,"cols":2}"#);
+    for command in ["table.insertRowBelow", "table.insertColumnRight", "table.deleteRow", "table.deleteColumn"] {
+        run(command, "{}");
+    }
+    run("caret.docEnd", "{}");
+    run("insert.pageBreak", "{}");
+    let out = scratch().join("saved.docx").to_string_lossy().into_owned();
+    s.save_office(id, out.clone()).unwrap();
+    assert_eq!(s.open(out, None).unwrap().kind, DocumentKind::Word);
+}
+
+#[test]
+fn a_new_workbook_takes_a_value_and_saves() {
+    let s = MobileSession::new();
+    let info = s.open(template("xlsx"), None).unwrap();
+    assert_eq!(info.kind, DocumentKind::Sheets);
+    s.sheet_set_cell(info.id, 0, 0, 0, "=2+3".into()).unwrap();
+    assert_eq!(s.sheet_input(info.id, 0, 0, 0).unwrap(), "=2+3");
+    let out = scratch().join("saved.xlsx").to_string_lossy().into_owned();
+    s.save_office(info.id, out.clone()).unwrap();
+    assert_eq!(s.open(out, None).unwrap().kind, DocumentKind::Sheets);
+}

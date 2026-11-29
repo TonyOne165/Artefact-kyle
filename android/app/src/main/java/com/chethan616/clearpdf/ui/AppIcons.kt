@@ -178,6 +178,15 @@ object LucideIcons {
     val Volume2: ImageVector get() = Icons.AutoMirrored.Rounded.VolumeUp
     val Wrench: ImageVector get() = Icons.Rounded.Build
     val X: ImageVector get() = Icons.Rounded.Close
+    val Superscript: ImageVector get() = Icons.Rounded.Superscript
+    val Subscript: ImageVector get() = Icons.Rounded.Subscript
+    val IndentIncrease: ImageVector get() = Icons.Rounded.FormatIndentIncrease
+    val IndentDecrease: ImageVector get() = Icons.Rounded.FormatIndentDecrease
+    val ClearFormat: ImageVector get() = Icons.Rounded.FormatClear
+    val LineSpacing: ImageVector get() = Icons.Rounded.FormatLineSpacing
+    val TextColor: ImageVector get() = Icons.Rounded.FormatColorText
+    val InsertMenu: ImageVector get() = Icons.Rounded.AddBox
+    val PageSetup: ImageVector get() = Icons.Rounded.Description
 }
 
 private val HighlighterGlyph: ImageVector by lazy {
